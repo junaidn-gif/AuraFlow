@@ -168,3 +168,33 @@ def select_devices(mode, devices):
     if mode.startswith('gpu:'):
         return [a for a in devices if str(a.index)==mode[4:]]
     return []
+
+
+def label_alignment(cpu,gpu):
+    """Return whether GPU labels need swapping to match CPU, or None if uncertain.
+
+    Geometry is compared in original image coordinates; preview mirror and
+    the user's camera-specific swap are applied later, once, to either backend.
+    """
+    from itertools import permutations
+    import math
+    n=len(cpu.hand_landmarks)
+    if n not in (1,2) or n!=len(gpu.hand_landmarks):
+        return None
+    matches=[]
+    for order in permutations(range(n)):
+        flips=[]
+        for i,j in enumerate(order):
+            a,b=cpu.hand_landmarks[i],gpu.hand_landmarks[j]
+            ca,cb=cpu.handedness[i][0],gpu.handedness[j][0]
+            if len(a)!=21 or len(b)!=21 or min(ca.score,cb.score)<.8:
+                break
+            errors=[math.hypot(p.x-q.x,p.y-q.y) for p,q in zip(a,b)]
+            if not all(math.isfinite(e) for e in errors) or statistics.median(errors)>.025 or max(errors)>.08:
+                break
+            if ca.category_name not in ('Left','Right') or cb.category_name not in ('Left','Right'):
+                break
+            flips.append(ca.category_name!=cb.category_name)
+        if len(flips)==n and len(set(flips))==1:
+            matches.append(flips[0])
+    return matches[0] if len(matches)==1 else None

@@ -14,7 +14,7 @@ from .handsfree import hand_label
 from .identity import features
 from .performance import PerformancePolicy, inference_size
 from .capture import CaptureThread
-from .gpu import adapters, select_devices, DirectMLDetector, comparable, faster, model_files
+from .gpu import adapters, select_devices, DirectMLDetector, label_alignment, faster, model_files
 
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
@@ -27,12 +27,15 @@ def model_path():
 class CameraWorker(QThread):
     ready = Signal()
     error = Signal(str)
+    progress = Signal(str)
 
-    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto', accelerator='auto'):
+    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto', accelerator='auto', camera_options=None):
         super().__init__()
         self.camera, self.mirror, self.swap = camera, mirror, swap
         self.policy = PerformancePolicy(performance)
         self.accelerator=accelerator
+        self.camera_options=camera_options or {}
+        self.optimization=None
         self.backend='CPU (MediaPipe)'
         self.backend_note=''
         self.capture_size = (0,0)
@@ -66,6 +69,8 @@ class CameraWorker(QThread):
                 min_tracking_confidence=.65)
             detector = vision.HandLandmarker.create_from_options(options)
             gpu=None
+            gpu_flip=False
+            manual_pending=False
             candidates=select_devices(self.accelerator,adapters())
             if self.accelerator!='cpu':
                 try: model_files()
@@ -75,12 +80,12 @@ class CameraWorker(QThread):
                 self.backend_note='Requested GPU unavailable; using CPU.'
             if self.accelerator.startswith('gpu:') and candidates:
                 try:
-                    gpu=DirectMLDetector(candidates[0]); self.backend=gpu.label
+                    gpu=DirectMLDetector(candidates[0]); manual_pending=True
                 except Exception as exc:
                     self.backend_note='GPU initialization failed; CPU fallback: '+str(exc)
             auto_pending=self.accelerator=='auto' and bool(candidates)
             auto_deadline=None
-            capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=="win32")
+            capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=="win32",self.camera_options,self.progress.emit)
             capture.start()
             last_stamp, previous, fps = 0, None, 0.0
             ready=False
@@ -97,7 +102,10 @@ class CameraWorker(QThread):
                     continue
                 if not ready:
                     self.source_fps=capture.reported_fps
-                    if auto_deadline is None: auto_deadline=time.monotonic()+2.0
+                    self.optimization=capture.optimization
+                    if auto_deadline is None:
+                        auto_deadline=time.monotonic()+5.0
+                        if auto_pending or manual_pending: self.progress.emit('Show one hand · checking CPU/GPU hand labels')
                 work_started=time.monotonic()
                 height,width=frame.shape[:2]
                 self.capture_size=(width,height)
@@ -109,7 +117,7 @@ class CameraWorker(QThread):
                 last_stamp=stamp
                 inference_started=time.monotonic()
                 cpu_image=mp.Image(image_format=mp.ImageFormat.SRGB,data=inference_rgb)
-                if gpu is not None:
+                if gpu is not None and not manual_pending:
                     try:
                         result=gpu.detect(work)
                     except Exception as exc:
@@ -119,6 +127,21 @@ class CameraWorker(QThread):
                 else:
                     result=detector.detect_for_video(cpu_image,stamp)
                 inference_ms=(time.monotonic()-inference_started)*1000
+                if not ready and manual_pending:
+                    if result.hand_landmarks:
+                        try:
+                            aligned=label_alignment(result,gpu.detect(work))
+                            if aligned is not None:
+                                gpu_flip=aligned; manual_pending=False; self.backend=gpu.label
+                                self.backend_note='GPU labels aligned to CPU on matching hand geometry.'
+                                continue
+                        except Exception as exc:
+                            self.backend_note='GPU label calibration failed: '+str(exc)
+                            auto_deadline=0
+                    if time.monotonic()<auto_deadline: continue
+                    gpu=None; manual_pending=False
+                    self.backend_note='GPU label agreement unavailable; CPU fallback. Show a hand during startup.'
+                    continue
                 if not ready and auto_pending:
                     if not result.hand_landmarks and time.monotonic()<auto_deadline:
                         continue
@@ -142,9 +165,10 @@ class CameraWorker(QThread):
                                     started=time.monotonic()
                                     gpu_result=candidate.detect(work)
                                     gpu_times.append((time.monotonic()-started)*1000)
-                                if comparable(cpu_result,gpu_result) and faster(cpu_times,gpu_times):
+                                alignment=label_alignment(cpu_result,gpu_result)
+                                if alignment is not None and faster(cpu_times,gpu_times):
                                     if gpu is None or faster(best_gpu_times,gpu_times):
-                                        gpu=candidate; best_gpu_times=gpu_times
+                                        gpu=candidate; best_gpu_times=gpu_times; gpu_flip=alignment
                             except Exception as exc:
                                 self.backend_note='Auto GPU probe failed: '+str(exc)
                         if gpu is not None:
@@ -166,7 +190,7 @@ class CameraWorker(QThread):
                 for landmarks, categories, world in zip(result.hand_landmarks, result.handedness, result.hand_world_landmarks):
                     # Inference always uses the original camera image. Mirroring is
                     # only a display transform and never changes anatomical labels.
-                    hand = hand_label(categories[0].category_name, self.swap)
+                    hand = hand_label(categories[0].category_name, self.swap ^ (gpu_flip if gpu is not None else False))
                     points = [(1-lm.x if self.mirror else lm.x, lm.y) for lm in landmarks]
                     hands.append(points)
                     pose = analyze(points, width, height, hand)

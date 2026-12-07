@@ -90,7 +90,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.5 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.6 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -134,7 +134,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.5  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.6  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
                 'requested_accelerator':self.settings.value('accelerator','auto',str),
                 'active_backend':getattr(self,'active_backend',None),
                 'backend_note':getattr(self.camera,'backend_note','') if self.camera else '',
+                'camera_optimization':getattr(self.camera,'optimization',None) if self.camera else None,
                 'demo':self.demo,'hand_verification_enabled':self.verification_enabled,
                 'metrics':self.diagnostics.summary()}
         # Pause only after taking the snapshot, so the report describes use.
@@ -352,7 +353,11 @@ class MainWindow(QMainWindow):
         self.last_error=''; self.state.setText('CONNECTING'); self.feedback.setText('Opening camera…')
         self.diagnostics=LiveDiagnostics()
         self.active_backend=None
-        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str),self.settings.value('accelerator','auto',str))
+        options=dict(backend=self.settings.value('camera_backend','Auto',str),
+                     compression=self.settings.value('camera_format','Auto',str),
+                     exposure=self.settings.value('exposure_value',-5,int) if self.settings.value('manual_exposure',False,bool) else None)
+        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str),self.settings.value('accelerator','auto',str),options)
+        self.camera.progress.connect(self.feedback.setText)
         self.camera.ready.connect(self.camera_ready); self.camera.error.connect(self.camera_error)
         self.camera.finished.connect(self.camera_finished); self.camera.start()
 
@@ -571,6 +576,12 @@ class MainWindow(QMainWindow):
         performance=QComboBox(); performance.addItems(list(CAMERA_PROFILES))
         selected=self.settings.value('performance','Auto',str)
         performance.setCurrentText(selected if selected in CAMERA_PROFILES else 'Auto')
+        camera_backend=QComboBox(); camera_backend.addItems(['Auto','DirectShow','Media Foundation'])
+        camera_backend.setCurrentText(self.settings.value('camera_backend','Auto',str))
+        camera_format=QComboBox(); camera_format.addItems(['Auto','MJPG','YUY2'])
+        camera_format.setCurrentText(self.settings.value('camera_format','Auto',str))
+        manual_exposure=QCheckBox('Manual exposure (driver-dependent)'); manual_exposure.setChecked(self.settings.value('manual_exposure',False,bool))
+        exposure_value=QSpinBox(); exposure_value.setRange(-10,-3); exposure_value.setValue(self.settings.value('exposure_value',-5,int))
         accelerator=QComboBox()
         for name,key in choices(adapters()): accelerator.addItem(name,key)
         selected_gpu=self.settings.value('accelerator','auto',str)
@@ -586,8 +597,11 @@ class MainWindow(QMainWindow):
         smooth=QDoubleSpinBox(); smooth.setRange(.03,.3); smooth.setSingleStep(.01); smooth.setValue(self.router.single.smooth)
         form.addRow('Closed pinch ratio',low); form.addRow('Open pinch ratio',high); form.addRow('Level smoothing',smooth)
         form.addRow('Camera',camera); form.addRow('Camera performance',performance)
+        form.addRow('Optimizer backend',camera_backend); form.addRow('Optimizer format',camera_format)
+        form.addRow(manual_exposure); form.addRow('Exposure value (optimizer)',exposure_value)
+        form.addRow(label('Optimize (FPS) benchmarks real camera read rates before enabling controls. Keep normal exposure unless testing in good light.','muted',True))
         form.addRow('Processing device',accelerator)
-        form.addRow(label('GPU is experimental. Run Enable_GPU.bat first. For Auto, show a hand during startup. Hover over FPS for the active backend.','muted',True))
+        form.addRow(label('GPU is experimental. Run Enable_GPU.bat first. Show one hand during GPU startup to align labels. Hover over FPS for the active backend.','muted',True))
         form.addRow('Display',display); form.addRow(mirror); form.addRow(swap)
         form.addRow(verify); form.addRow('Hand matching',sensitivity)
         form.addRow(label('Enroll both hands using My hands. Stricter matching may reject your own gestures. Tolerant matching may accept more other hands.','muted',True))
@@ -601,6 +615,10 @@ class MainWindow(QMainWindow):
             self.settings.setValue('verify_hands',self.verification_enabled)
             self.settings.setValue('performance',performance.currentText())
             self.settings.setValue('accelerator',accelerator.currentData())
+            self.settings.setValue('camera_backend',camera_backend.currentText())
+            self.settings.setValue('camera_format',camera_format.currentText())
+            self.settings.setValue('manual_exposure',manual_exposure.isChecked())
+            self.settings.setValue('exposure_value',exposure_value.value())
             self.settings.setValue('hand_threshold',self.identity.threshold)
             self.identity.tracks.clear()
             for key,value in [('camera',camera.value()),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)

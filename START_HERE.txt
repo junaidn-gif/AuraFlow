@@ -1,4 +1,4 @@
-AURAFLOW 2.9.5 — ONE HANDS-FREE WORKSPACE
+AURAFLOW 2.9.6 — ONE HANDS-FREE WORKSPACE
 
 1. Close the old app and extract this ZIP into a new folder.
 2. Use 64-bit Python 3.11 or 3.12 (3.13 remains unsupported by pinned dependencies).
@@ -61,3 +61,5 @@ Performance report: export recent frame timing and command counts from the dashb
 The dashboard now separates camera FPS from tracking FPS. Export a new Performance report after testing Balanced or Auto mode.
 
 OPTIONAL GPU: close AuraFlow, run Enable_GPU.bat, then Settings > Processing device. Choose a named adapter or Auto. GPU is experimental and falls back to CPU on failure. Show a hand during Auto startup; verify hand labels before gestures.
+
+CAMERA OPTIMIZER: Settings > Camera performance > Optimize (FPS). Leave optimizer backend/format Auto initially and manual exposure unchecked. Show one hand during GPU startup; export a performance report after testing.

@@ -4,6 +4,7 @@ import math
 
 CAMERA_PROFILES = {
     'Auto': (1280,720,60),
+    'Optimize (FPS)': (640,480,30),
     'Low': (640,480,30),
     'Balanced': (640,480,30),
     'High': (1280,720,60),
@@ -29,7 +30,7 @@ class PerformancePolicy:
     def __init__(self, mode='Auto'):
         self.mode=mode if mode in CAMERA_PROFILES else 'Auto'
         self.levels=(480,640,960,1280,1920) if self.mode=='Full HD (1080p)' else (480,640,960,1280)
-        self.index={'Low':0,'Balanced':1,'High':3,'Auto':2,'Full HD (1080p)':3}[self.mode]
+        self.index={'Low':0,'Balanced':1,'High':3,'Auto':2,'Optimize (FPS)':1,'Full HD (1080p)':3}[self.mode]
         self.cost=None
         self.count=0
         self.slow=0
@@ -44,7 +45,7 @@ class PerformancePolicy:
             return
         self.cost=seconds if self.cost is None else .90*self.cost+.10*seconds
         self.count+=1
-        if self.mode not in ('Auto','Full HD (1080p)') or self.count<20:
+        if self.mode not in ('Auto','Optimize (FPS)','Full HD (1080p)') or self.count<20:
             return
         # If the driver reports 60 FPS but inference cannot keep up, avoid
         # queuing frames. Slow webcams can use their extra time for detail.

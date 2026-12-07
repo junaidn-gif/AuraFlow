@@ -3,6 +3,7 @@ from collections import deque
 import threading
 import time
 from .performance import open_camera
+from .camera_optimizer import optimize
 
 
 class LatestFrame:
@@ -46,12 +47,15 @@ class LatestFrame:
 
 class CaptureThread(threading.Thread):
     """Own the camera handle from open through release on one thread."""
-    def __init__(self,cv2,index,mode,windows=False):
+    def __init__(self,cv2,index,mode,windows=False,options=None,progress=lambda text:None):
         super().__init__(name='AuraFlow capture',daemon=True)
         self.cv2,self.index,self.mode,self.windows=cv2,index,mode,windows
         self.mailbox=LatestFrame()
         self.stop_event=threading.Event()
         self.reported_fps=0.0
+        self.options=options or {}
+        self.progress=progress
+        self.optimization=None
 
     def stop(self):
         self.stop_event.set()
@@ -61,7 +65,11 @@ class CaptureThread(threading.Thread):
         cap=None
         error=None
         try:
-            cap,frame,stamp=open_camera(self.cv2,self.index,self.mode,self.windows,self.stop_event.is_set)
+            if self.mode=='Optimize (FPS)':
+                cap,frame,stamp,self.optimization=optimize(self.cv2,self.index,self.windows,
+                    cancelled=self.stop_event.is_set,progress=self.progress,**self.options)
+            if cap is None and not self.stop_event.is_set():
+                cap,frame,stamp=open_camera(self.cv2,self.index,self.mode,self.windows,self.stop_event.is_set)
             if cap is None:
                 if not self.stop_event.is_set():
                     error='Cannot read the camera. Check camera permissions, connection and camera index.'
