@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.8.8** · Python · OpenCV · MediaPipe · Qt
+**Version 2.8.9** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.8.8**.
+4. Confirm the application title says **AuraFlow 2.8.9**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -53,7 +53,7 @@ The camera opens automatically. Controls become available after camera settling 
 
 The dashboard shows the live camera, current action, volume/brightness indicators, and a browser-tab hint. Select **View all gestures** for the in-app guide; controls pause while the guide is open and return to their previous pause state when it closes.
 
-The **Mini camera** button switches to a small always-on-top window showing hand landmarks, detected hand, current action, and live/paused state. Move or resize it as needed; its size and position are remembered. **Dashboard** or closing the mini window returns to the full interface. Closing the main dashboard exits AuraFlow. Both views share the same camera connection.
+The **Mini camera** button switches to a small always-on-top window showing a clean camera feed, detected hand, current action, and live/paused state. Move or resize it as needed; its size and position are remembered. **Dashboard** or closing the mini window returns to the full interface. Closing the main dashboard exits AuraFlow. Both views share the same camera connection.
 
 ## Gesture reference
 
@@ -170,7 +170,7 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.8.8** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.8.9** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
 ### Cursor settings (2.8.8)
@@ -184,3 +184,6 @@ Point at a slider thumb, pinch until the hold is confirmed (~180 ms), keep the p
 
 ### Continuous cursor motion (2.8.7)
 Early pinch evidence now records the aim position without freezing ordinary open-hand movement. Motion locks only near contact and confirmed clicks use the recorded target. Removed the filter deadband and screen-edge overshoot; pointer and keyboard actions use a separate worker from potentially slow audio/brightness calls. Existing drag and sensitivity settings remain supported. Physical webcam and Windows pointer behavior still require live validation.
+
+### Clean live preview (2.8.9)
+Live dashboard and mini camera feeds no longer draw hand skeleton lines, landmark dots, or the dashed pinch guide. Detection, hand verification, cursor movement, and all gestures remain unchanged. Synthetic demo illustrations are retained for practice.

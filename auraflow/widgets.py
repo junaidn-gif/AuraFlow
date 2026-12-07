@@ -130,20 +130,23 @@ class VisionView(QWidget):
             for x in range(0, self.width(), 28):
                 for y in range(0, self.height(), 28):
                     p.drawPoint(x, y)
-        for points in (self.hands or [self.points]):
-            pts = [QPointF(view.x() + x * view.width(), view.y() + y * view.height()) for x, y in points]
-            if pts:
-                for a, b in CONNECTIONS:
-                    p.setPen(QPen(QColor("#164559"), 10 if self.demo else 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                    p.drawLine(pts[a], pts[b])
-                    p.setPen(QPen(QColor("#69e3ff"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                    p.drawLine(pts[a], pts[b])
-                p.setPen(Qt.PenStyle.NoPen)
-                for i, pt in enumerate(pts):
-                    p.setBrush(QColor(GREEN if i in (4, 8, 20) else "#c0edff"))
-                    p.drawEllipse(pt, 5 if i in (4, 8, 20) else 3, 5 if i in (4, 8, 20) else 3)
-                p.setPen(QPen(QColor(GREEN), 2, Qt.PenStyle.DashLine))
-                p.drawLine(pts[4], pts[8])
+        # Keep the live camera clean. Landmarks still drive gesture inference.
+        # Only the synthetic training demo needs the skeleton illustration.
+        if self.demo:
+            for points in (self.hands or [self.points]):
+                pts = [QPointF(view.x() + x * view.width(), view.y() + y * view.height()) for x, y in points]
+                if pts:
+                    for a, b in CONNECTIONS:
+                        p.setPen(QPen(QColor("#164559"), 10 if self.demo else 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                        p.drawLine(pts[a], pts[b])
+                        p.setPen(QPen(QColor("#69e3ff"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                        p.drawLine(pts[a], pts[b])
+                    p.setPen(Qt.PenStyle.NoPen)
+                    for i, pt in enumerate(pts):
+                        p.setBrush(QColor(GREEN if i in (4, 8, 20) else "#c0edff"))
+                        p.drawEllipse(pt, 5 if i in (4, 8, 20) else 3, 5 if i in (4, 8, 20) else 3)
+                    p.setPen(QPen(QColor(GREEN), 2, Qt.PenStyle.DashLine))
+                    p.drawLine(pts[4], pts[8])
         if not any(self.hands or [self.points]) and self.image is None:
             renderer = QSvgRenderer(('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#69e3ff" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">' + PATHS['hand'] + '</svg>').encode())
             renderer.render(p, QRectF(self.width() / 2 - 36, self.height() / 2 - 74, 72, 72))

@@ -90,3 +90,27 @@ class MiniCameraTests(unittest.TestCase):
         self.assertEqual(observed,['Right'])
         self.assertIsNone(self.window.identity.pending)
         self.window.demo=True
+
+    def test_live_preview_does_not_draw_hand_landmarks(self):
+        self.window.vision.demo=False
+        image=QImage(640,480,QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.black)
+        self.window.vision.image=image
+        self.window.vision.hands=[]
+        clean=self.window.vision.grab().toImage()
+        self.window.vision.hands=[landmarks('point')]
+        self.assertEqual(self.window.vision.grab().toImage(),clean)
+        self.window.open_mini()
+        mini=self.window.mini.vision
+        mini.hands=[]
+        clean_mini=mini.grab().toImage()
+        mini.hands=[landmarks('point')]
+        self.assertEqual(mini.grab().toImage(),clean_mini)
+
+    def test_synthetic_demo_still_draws_landmarks(self):
+        view=self.window.vision
+        view.demo=True
+        view.hands=[landmarks('point')]
+        first=view.grab().toImage()
+        view.hands=[landmarks('peace')]
+        self.assertNotEqual(view.grab().toImage(),first)
