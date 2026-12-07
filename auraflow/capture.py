@@ -4,6 +4,7 @@ import threading
 import time
 from .performance import open_camera
 from .camera_optimizer import optimize
+from .camera_cache import open_cached
 
 
 class LatestFrame:
@@ -47,7 +48,7 @@ class LatestFrame:
 
 class CaptureThread(threading.Thread):
     """Own the camera handle from open through release on one thread."""
-    def __init__(self,cv2,index,mode,windows=False,options=None,progress=lambda text:None):
+    def __init__(self,cv2,index,mode,windows=False,options=None,progress=lambda text:None,cached=None):
         super().__init__(name='AuraFlow capture',daemon=True)
         self.cv2,self.index,self.mode,self.windows=cv2,index,mode,windows
         self.mailbox=LatestFrame()
@@ -56,6 +57,7 @@ class CaptureThread(threading.Thread):
         self.options=options or {}
         self.progress=progress
         self.optimization=None
+        self.cached=cached
 
     def stop(self):
         self.stop_event.set()
@@ -66,8 +68,15 @@ class CaptureThread(threading.Thread):
         error=None
         try:
             if self.mode=='Optimize (FPS)':
-                cap,frame,stamp,self.optimization=optimize(self.cv2,self.index,self.windows,
-                    cancelled=self.stop_event.is_set,progress=self.progress,**self.options)
+                if self.cached is not None:
+                    self.progress('Opening saved camera profile…')
+                    cap,frame,stamp,self.optimization=open_cached(self.cv2,self.index,self.cached,self.options,
+                        self.windows,cancelled=self.stop_event.is_set)
+                if cap is None and not self.stop_event.is_set():
+                    cap,frame,stamp,self.optimization=optimize(self.cv2,self.index,self.windows,
+                        cancelled=self.stop_event.is_set,progress=self.progress,**self.options)
+                    if self.optimization is not None:
+                        self.optimization['startup_source']='benchmark'
             if cap is None and not self.stop_event.is_set():
                 cap,frame,stamp=open_camera(self.cv2,self.index,self.mode,self.windows,self.stop_event.is_set)
             if cap is None:

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGrid
 from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .performance import CAMERA_PROFILES
+from .camera_cache import cache_key, cache_record
 from .gpu import adapters, choices
 from .calibration import Calibration, recommend
 from .diagnostics import LiveDiagnostics, system_summary
@@ -91,7 +92,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.9 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.10.0 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -139,7 +140,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.9  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.10.0  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -203,6 +204,7 @@ class MainWindow(QMainWindow):
                 'active_backend':getattr(self,'active_backend',None),
                 'backend_note':getattr(self.camera,'backend_note','') if self.camera else '',
                 'camera_optimization':getattr(self.camera,'optimization',None) if self.camera else None,
+                'camera_worker_startup_ms':getattr(self.camera,'startup_ms',None) if self.camera else None,
                 'demo':self.demo,'hand_verification_enabled':self.verification_enabled,
                 'metrics':self.diagnostics.summary()}
         # Pause only after taking the snapshot, so the report describes use.
@@ -421,7 +423,14 @@ class MainWindow(QMainWindow):
                      compression=self.settings.value('camera_format','Auto',str),
                      exposure=self.settings.value('exposure_value',-5,int) if self.settings.value('manual_exposure',False,bool) else None,
                      auto_exposure=self.settings.value('auto_exposure_optimize',False,bool))
-        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str),self.settings.value('accelerator','auto',str),options,self.settings.value('gpu_roi',False,bool))
+        camera_index=self.settings.value('camera',0,int)
+        mode=self.settings.value('performance','Auto',str)
+        self.camera_cache_key=cache_key(camera_index,options) if mode=='Optimize (FPS)' else None
+        cached=None
+        if self.camera_cache_key:
+            try: cached=json.loads(self.settings.value(self.camera_cache_key,'null',str))
+            except (TypeError,ValueError): pass
+        self.camera=CameraWorker(camera_index,self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),mode,self.settings.value('accelerator','auto',str),options,self.settings.value('gpu_roi',False,bool),cached)
         self.camera.progress.connect(self.feedback.setText)
         self.camera.ready.connect(self.camera_ready); self.camera.error.connect(self.camera_error)
         self.camera.finished.connect(self.camera_finished); self.camera.start()
@@ -429,6 +438,10 @@ class MainWindow(QMainWindow):
     def camera_ready(self):
         if self.closing: return
         self.camera_live=True; self.last_frame=time.monotonic(); self.ready_at=self.last_frame+2
+        if getattr(self,'camera_cache_key',None) and self.camera:
+            record=cache_record(self.camera.optimization)
+            if record is None: self.settings.remove(self.camera_cache_key)
+            else: self.settings.setValue(self.camera_cache_key,json.dumps(record))
         self.identity.tracks.clear()
         self.router.reset(); self.router.paused=False; self.refresh()
 
@@ -711,7 +724,8 @@ class MainWindow(QMainWindow):
         form.addRow('Optimizer backend',camera_backend); form.addRow('Optimizer format',camera_format)
         form.addRow(auto_exposure); form.addRow(manual_exposure); form.addRow('Exposure value (optimizer)',exposure_value)
         form.addRow(gpu_roi)
-        form.addRow(label('Optimize (FPS) benchmarks real camera read rates before enabling controls. Keep normal exposure unless testing in good light.','muted',True))
+        form.addRow(label('Optimize (FPS) saves the fastest profile locally. Next launch checks it briefly instead of repeating all benchmarks. Keep normal exposure unless testing in good light.','muted',True))
+        reoptimize=QCheckBox('Re-optimize camera on Save (ignore saved profile)'); form.addRow(reoptimize)
         form.addRow('Processing device',accelerator)
         form.addRow(label('GPU is experimental. Run Enable_GPU.bat first. Show one hand during GPU startup to align labels. Hover over FPS for the active backend.','muted',True))
         form.addRow('Display',display); form.addRow(mirror); form.addRow(swap)
@@ -736,6 +750,11 @@ class MainWindow(QMainWindow):
             self.settings.setValue('hand_threshold',self.identity.threshold)
             self.identity.tracks.clear()
             for key,value in [('camera',camera.value()),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)
+        if accepted and reoptimize.isChecked():
+            options=dict(backend=camera_backend.currentText(),compression=camera_format.currentText(),
+                         exposure=exposure_value.value() if manual_exposure.isChecked() else None,
+                         auto_exposure=auto_exposure.isChecked())
+            self.settings.remove(cache_key(camera.value(),options))
         self.load_tuning()
         self.settings_open=False; self.router.paused=was_paused; self.router.reset()
         if accepted: self.restart_camera()

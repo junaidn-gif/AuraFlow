@@ -1,4 +1,4 @@
-AURAFLOW 2.9.9 — ONE HANDS-FREE WORKSPACE
+AURAFLOW 2.10.0 — ONE HANDS-FREE WORKSPACE
 
 1. Close the old app and extract this ZIP into a new folder.
 2. Use 64-bit Python 3.11 or 3.12 (3.13 remains unsupported by pinned dependencies).
@@ -69,3 +69,5 @@ Cursor settings > Calibrate cursor: follow the two movement prompts and review t
 Minimize keeps the camera running. Open pointing hand after minimizing; no physical mouse click should be needed. If a synthetic drag is interrupted, the worker releases it automatically.
 
 Fingertip reset is enabled by default in Cursor settings. Lower and raise your index finger to reset to the visible tip; disable the checkbox for continuous cursor positioning between pointing sessions.
+
+Optimize (FPS) saves its camera profile after the first successful startup. Subsequent launches do a short live check instead of the full benchmark. Use Settings > Re-optimize camera on Save to force a fresh benchmark.

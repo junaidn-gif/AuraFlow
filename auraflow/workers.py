@@ -29,13 +29,16 @@ class CameraWorker(QThread):
     error = Signal(str)
     progress = Signal(str)
 
-    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto', accelerator='auto', camera_options=None, gpu_roi=False):
+    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto', accelerator='auto', camera_options=None, gpu_roi=False, cached_camera=None):
         super().__init__()
         self.camera, self.mirror, self.swap = camera, mirror, swap
         self.policy = PerformancePolicy(performance)
         self.accelerator=accelerator
         self.camera_options=camera_options or {}
         self.gpu_roi=gpu_roi
+        self.cached_camera=cached_camera
+        self.startup_started=time.monotonic()
+        self.startup_ms=None
         self.optimization=None
         self.backend='CPU (MediaPipe)'
         self.backend_note=''
@@ -55,6 +58,10 @@ class CameraWorker(QThread):
         capture, detector = None, None
         try:
             import cv2
+            # A validated cached profile can open in parallel with model initialization.
+            if self.policy.mode=='Optimize (FPS)' and self.cached_camera is not None and not self.isInterruptionRequested():
+                capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=='win32',self.camera_options,self.progress.emit,self.cached_camera)
+                capture.start()
             import mediapipe as mp
             from mediapipe.tasks import python
             from mediapipe.tasks.python import vision
@@ -86,8 +93,9 @@ class CameraWorker(QThread):
                     self.backend_note='GPU initialization failed; CPU fallback: '+str(exc)
             auto_pending=self.accelerator=='auto' and bool(candidates)
             auto_deadline=None
-            capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=="win32",self.camera_options,self.progress.emit)
-            capture.start()
+            if capture is None:
+                capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=="win32",self.camera_options,self.progress.emit,self.cached_camera)
+                capture.start()
             last_stamp, previous, fps = 0, None, 0.0
             ready=False
             roi_allowed=False
@@ -191,6 +199,7 @@ class CameraWorker(QThread):
                     # Never emit commands from the old benchmark frame.
                     continue
                 if not ready:
+                    self.startup_ms=round((time.monotonic()-self.startup_started)*1000,1)
                     self.ready.emit()
                     ready=True
                 # Normalize geometry using original dimensions, not rounded
