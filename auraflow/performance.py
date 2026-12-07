@@ -59,3 +59,51 @@ class PerformancePolicy:
             self.index+=1
             self.slow=self.fast=0
             self.count=0
+
+
+def camera_attempts(mode):
+    """Try the requested profile, then a widely supported mode, then defaults.
+
+    Each attempt must open a fresh camera handle, because changing a failed
+    FOURCC/FPS setting in-place is unreliable on some webcam drivers.
+    """
+    preferred=profile(mode)
+    return tuple(dict.fromkeys((preferred,(640,480,30),None)))
+
+
+def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False):
+    """Return a working capture plus its first frame and acquisition timestamp.
+
+    Driver properties are only requests; a successful read is the criterion.
+    Never retain an unsuccessful camera handle.
+    """
+    import time
+    backends=(cv2.CAP_DSHOW,cv2.CAP_ANY) if windows else (cv2.CAP_ANY,)
+    for requested in camera_attempts(mode):
+        for backend in backends:
+            if cancelled():
+                return None,None,None
+            cap=cv2.VideoCapture(index,backend)
+            keep=False
+            try:
+                if not cap.isOpened():
+                    continue
+                if requested is not None:
+                    width,height,fps=requested
+                    if fps>30:
+                        cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*'MJPG'))
+                    cap.set(cv2.CAP_PROP_FRAME_WIDTH,width)
+                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)
+                    cap.set(cv2.CAP_PROP_FPS,fps)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
+                for _ in range(3):
+                    if cancelled():
+                        return None,None,None
+                    ok,frame=cap.read()
+                    if ok and frame is not None:
+                        keep=True
+                        return cap,frame,time.monotonic()
+            finally:
+                if not keep:
+                    cap.release()
+    return None,None,None

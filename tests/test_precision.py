@@ -2,7 +2,8 @@ import math
 import random
 import unittest
 from auraflow.cursor_filter import PrecisionFilter
-from auraflow.performance import PerformancePolicy, profile, inference_size
+from auraflow.performance import PerformancePolicy, profile, inference_size, camera_attempts, open_camera
+from unittest.mock import Mock
 from auraflow.gestures import GestureEngine, Pose
 
 
@@ -81,3 +82,31 @@ class PrecisionTests(unittest.TestCase):
         self.assertEqual(p.long_edge,960)
         for _ in range(200): p.observe(.06,0)
         self.assertEqual(p.long_edge,480)
+
+
+    def test_camera_profile_fallback_releases_failed_handles(self):
+        cv=Mock()
+        cv.CAP_DSHOW=700
+        cv.CAP_ANY=0
+        first,second,third=Mock(),Mock(),Mock()
+        first.isOpened.return_value=True
+        first.read.return_value=(False,None)
+        second.isOpened.return_value=False
+        third.isOpened.return_value=True
+        frame=object()
+        third.read.return_value=(True,frame)
+        cv.VideoCapture.side_effect=[first,second,third]
+        cap,actual,stamp=open_camera(cv,0,'High',windows=True)
+        self.assertIs(cap,third)
+        self.assertIs(actual,frame)
+        self.assertGreater(stamp,0)
+        first.release.assert_called_once()
+        second.release.assert_called_once()
+        third.release.assert_not_called()
+        third.set.assert_any_call(cv.CAP_PROP_FRAME_WIDTH,640)
+        self.assertEqual(camera_attempts('Low'),((640,480,30),None))
+
+    def test_camera_cancel_before_open(self):
+        cv=Mock()
+        self.assertEqual(open_camera(cv,0,'Auto',cancelled=lambda:True),(None,None,None))
+        cv.VideoCapture.assert_not_called()

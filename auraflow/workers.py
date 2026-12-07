@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage
 from .gestures import analyze, Action
 from .handsfree import hand_label
 from .identity import features
-from .performance import PerformancePolicy, profile, inference_size
+from .performance import PerformancePolicy, inference_size, open_camera
 
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
@@ -60,34 +60,29 @@ class CameraWorker(QThread):
                 min_hand_detection_confidence=.65, min_hand_presence_confidence=.65,
                 min_tracking_confidence=.65)
             detector = vision.HandLandmarker.create_from_options(options)
-            cap = cv2.VideoCapture(self.camera, cv2.CAP_DSHOW) if sys.platform == "win32" else cv2.VideoCapture(self.camera)
-            if not cap.isOpened():
-                cap.release()
-                cap = cv2.VideoCapture(self.camera)
-            if not cap.isOpened():
-                raise RuntimeError("Cannot open the camera. Close other camera apps, check Windows camera permissions, or select another camera in Settings.")
-            width,height,requested_fps=profile(self.policy.mode)
-            # MJPG commonly allows higher USB webcam frame rates. Drivers may
-            # reject any request; actual captured dimensions are authoritative.
-            if requested_fps>30:
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-            cap.set(cv2.CAP_PROP_FPS, requested_fps)
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            cap,first_frame,first_stamp=open_camera(cv2,self.camera,self.policy.mode,
+                                                    sys.platform=="win32",self.isInterruptionRequested)
+            if cap is None:
+                if self.isInterruptionRequested():
+                    return
+                raise RuntimeError("Cannot read the camera. Close other camera apps, check Windows camera permissions, or select another camera in Settings.")
             self.source_fps=float(cap.get(cv2.CAP_PROP_FPS) or 0)
             self.ready.emit()
             last_stamp, previous, fps, failures = 0, time.monotonic(), 0.0, 0
             while not self.isInterruptionRequested():
-                ok, frame = cap.read()
-                if not ok:
+                if first_frame is not None:
+                    ok,frame,captured_at=True,first_frame,first_stamp
+                    first_frame=None
+                else:
+                    ok,frame=cap.read()
+                    captured_at=time.monotonic()
+                if not ok or frame is None:
                     failures += 1
                     if failures >= 5:
                         raise RuntimeError("Camera disconnected. Reconnect it and start the camera again.")
                     self.msleep(40)
                     continue
                 failures = 0
-                captured_at=time.monotonic()
                 height,width=frame.shape[:2]
                 self.capture_size=(width,height)
                 iw,ih=inference_size(width,height,self.policy.long_edge)
