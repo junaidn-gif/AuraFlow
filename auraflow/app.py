@@ -85,7 +85,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.0 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.1 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -128,7 +128,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.0  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.1  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -319,7 +319,7 @@ class MainWindow(QMainWindow):
     def start_camera(self):
         if self.closing or self.camera is not None or self.demo: return
         self.last_error=''; self.state.setText('CONNECTING'); self.feedback.setText('Opening camera…')
-        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool))
+        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str))
         self.camera.ready.connect(self.camera_ready); self.camera.error.connect(self.camera_error)
         self.camera.finished.connect(self.camera_finished); self.camera.start()
 
@@ -397,7 +397,8 @@ class MainWindow(QMainWindow):
                 if now-stamp<.3:
                     self.last_frame=stamp; self.vision.image=image; self.vision.hands=groups
                     repaint = True
-                    self.telemetry.setText(f'{fps:.0f} fps')
+                    cw,ch=self.camera.capture_size; iw,ih=self.camera.processing_size
+                    self.telemetry.setText(f'{fps:.0f} FPS · {cw}×{ch} · track {iw}×{ih}')
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
                     else:
@@ -519,6 +520,9 @@ class MainWindow(QMainWindow):
         dialog=QDialog(self); dialog.setWindowTitle('AuraFlow settings'); form=QFormLayout(dialog)
         camera=QSpinBox(); camera.setRange(0,9); camera.setValue(self.settings.value('camera',0,int))
         display=QSpinBox(); display.setRange(0,9); display.setValue(self.settings.value('display',0,int))
+        performance=QComboBox(); performance.addItems(['Auto','Low','Balanced','High'])
+        selected=self.settings.value('performance','Auto',str)
+        performance.setCurrentText(selected if selected in ('Auto','Low','Balanced','High') else 'Auto')
         mirror=QCheckBox('Mirror preview'); mirror.setChecked(self.settings.value('mirror',True,bool))
         swap=QCheckBox('Swap anatomical left / right labels'); swap.setChecked(self.settings.value('swap_hands',False,bool))
         verify=QCheckBox('Use enrolled-hand geometry filter'); verify.setChecked(self.verification_enabled)
@@ -528,7 +532,8 @@ class MainWindow(QMainWindow):
         high=QDoubleSpinBox(); high.setRange(.4,2); high.setSingleStep(.05); high.setValue(self.router.single.high)
         smooth=QDoubleSpinBox(); smooth.setRange(.03,.3); smooth.setSingleStep(.01); smooth.setValue(self.router.single.smooth)
         form.addRow('Closed pinch ratio',low); form.addRow('Open pinch ratio',high); form.addRow('Level smoothing',smooth)
-        form.addRow('Camera',camera); form.addRow('Display',display); form.addRow(mirror); form.addRow(swap)
+        form.addRow('Camera',camera); form.addRow('Camera performance',performance)
+        form.addRow('Display',display); form.addRow(mirror); form.addRow(swap)
         form.addRow(verify); form.addRow('Hand matching',sensitivity)
         form.addRow(label('Enroll both hands using My hands. Stricter matching may reject your own gestures. Tolerant matching may accept more other hands.','muted',True))
         form.addRow(label('If your camera already mirrors its image, use Swap labels.\nCamera opens automatically; there is no app permission prompt.','muted',True))
@@ -539,6 +544,7 @@ class MainWindow(QMainWindow):
             self.verification_enabled=verify.isChecked()
             self.identity.threshold=(.07,.10,.14)[sensitivity.currentIndex()]
             self.settings.setValue('verify_hands',self.verification_enabled)
+            self.settings.setValue('performance',performance.currentText())
             self.settings.setValue('hand_threshold',self.identity.threshold)
             self.identity.tracks.clear()
             for key,value in [('camera',camera.value()),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)

@@ -3,7 +3,7 @@ import math
 from dataclasses import replace
 from collections import deque
 from .gestures import GestureEngine, Action, clamp
-from .cursor_filter import smooth_cursor
+from .cursor_filter import PrecisionFilter
 
 
 def hand_label(raw, swap=False):
@@ -70,6 +70,7 @@ class HandsFree:
             xy = p.screen_palm if use_preview else p.palm
             if use_preview != d['preview']:
                 d.update(origin=xy, base=self.single.cursor, preview=use_preview)
+                d['filter'].reset()
                 return []
             dx, dy = xy[0]-d['origin'][0], xy[1]-d['origin'][1]
             # Small palm tremor must not turn an ordinary click into a drag.
@@ -83,7 +84,7 @@ class HandsFree:
             target = tuple(clamp(v,.005,.995) for v in raw)
             if raw != target:
                 d['base'] = tuple(b+t-r for b,t,r in zip(d['base'],target,raw))
-            self.single.remember_cursor(smooth_cursor(self.single.cursor,target,gx,gy,dt,d['smooth']))
+            self.single.remember_cursor(d['filter'].update(self.single.cursor,target,gx,gy,dt,d['smooth']))
             self.status = 'Dragging · open pinch to release'
             self.progress = 1
             return [Action('drag_move', self.single.cursor)]
@@ -134,7 +135,7 @@ class HandsFree:
                     use_preview = p.screen_palm is not None
                     self.drag = dict(hand=p.hand, preview=use_preview,
                         origin=p.screen_palm if use_preview else p.palm,
-                        base=action.value, moving=False,
+                        base=action.value, moving=False, filter=PrecisionFilter(),
                         gain=(self.single.cursor_gain*self.single.cursor_gain_x,
                               self.single.cursor_gain*self.single.cursor_gain_y),
                         smooth=self.single.smooth if self.single.cursor_smooth is None else self.single.cursor_smooth)

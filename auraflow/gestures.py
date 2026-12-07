@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from collections import deque
 import math
 from .pinch_guard import PinchGuard
-from .cursor_filter import smooth_cursor
+from .cursor_filter import PrecisionFilter
 
 CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6),
                (6, 7), (7, 8), (5, 9), (9, 10), (10, 11), (11, 12),
@@ -139,12 +139,14 @@ class GestureEngine:
         self.value = 50.0
         self.auto_values = {"Audio": 50.0, "Display": 60.0}
         self.pinch_guard = PinchGuard()
+        self.precision_filter = PrecisionFilter()
         # Lifetime state: gesture resets must never forget the last pointer.
         self.last_cursor = None
         self.read_cursor_position = None
         self.reset()
 
     def reset(self):
+        self.precision_filter.reset()
         self.pinch_guard.reset()
         self.kind = None
         self.since = None
@@ -206,6 +208,7 @@ class GestureEngine:
         """Keep the last commanded position while the pointing hand pinches."""
         if self.cursor is not None:
             self.cursor_clutched = True
+            self.precision_filter.reset()
 
     def set_mode(self, mode):
         if mode not in MODES:
@@ -228,6 +231,7 @@ class GestureEngine:
         self.last_time = now
         kind = pose.kind if pose else "missing"
         if kind != self.kind:
+            self.precision_filter.reset()
             self.pinch_guard.reset()
             self.kind, self.since = kind, now
             self.history.clear()
@@ -445,7 +449,7 @@ class GestureEngine:
                     self.cursor = target
                 else:
                     tau = self.smooth if self.cursor_smooth is None else self.cursor_smooth
-                    self.cursor = smooth_cursor(self.cursor, target,
+                    self.cursor = self.precision_filter.update(self.cursor, target,
                                                 self.cursor_gain * self.cursor_gain_x,
                                                 self.cursor_gain * self.cursor_gain_y, dt, tau)
                 self.remember_cursor(self.cursor)

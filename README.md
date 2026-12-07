@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.9.0** · Python · OpenCV · MediaPipe · Qt
+**Version 2.9.1** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.9.0**.
+4. Confirm the application title says **AuraFlow 2.9.1**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -170,7 +170,7 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.9.0** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.9.1** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
 ### Cursor settings (2.8.8)
@@ -190,3 +190,6 @@ Live dashboard and mini camera feeds no longer draw hand skeleton lines, landmar
 
 ### Pointer continuity (2.9.0)
 The active pointing session accepts borderline but geometrically plausible pointing poses, preventing a single uncertain finger classification from interrupting motion. Brief missed observations hold the cursor and resume on a nearby same-hand open point; missing data cannot confirm a click. A precise 16 ms GUI poll consumes fresh camera samples without reprocessing them; the filter uses camera sample timestamps. This does not increase the webcam's actual frame rate. Hand verification remains fail-closed, as before. Live accuracy depends on camera quality and lighting.
+
+### Precision camera engine (2.9.1)
+Camera performance modes: Auto (720p/60 requested, measured adaptive inference size), Low (480-pixel inference long edge), Balanced (640), High (native up to 1280). Low/Balanced request 640×480 at 30 FPS. Camera drivers may negotiate different resolutions/rates; the dashboard reports actual capture dimensions and processed FPS. A stateful One Euro-style filter uses a smoothed velocity estimate with bounded lag compensation that cannot overshoot the current measured target. Zero smoothing remains exact; resets and pinches clear momentum. All movement retains fractional precision until OS pixel conversion. No synthetic extrapolation between missing observations is used, and no ZED SDK dependency is introduced. Real camera throughput, accuracy and deployment hardware still require benchmarking.

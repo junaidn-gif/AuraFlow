@@ -12,6 +12,7 @@ from PySide6.QtGui import QImage
 from .gestures import analyze, Action
 from .handsfree import hand_label
 from .identity import features
+from .performance import PerformancePolicy, profile, inference_size
 
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
@@ -25,9 +26,13 @@ class CameraWorker(QThread):
     ready = Signal()
     error = Signal(str)
 
-    def __init__(self, camera=0, mirror=True, swap=False):
+    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto'):
         super().__init__()
         self.camera, self.mirror, self.swap = camera, mirror, swap
+        self.policy = PerformancePolicy(performance)
+        self.capture_size = (0,0)
+        self.processing_size = (0,0)
+        self.source_fps = 0.0
         self.lock = threading.Lock()
         self.latest = None
 
@@ -61,9 +66,16 @@ class CameraWorker(QThread):
                 cap = cv2.VideoCapture(self.camera)
             if not cap.isOpened():
                 raise RuntimeError("Cannot open the camera. Close other camera apps, check Windows camera permissions, or select another camera in Settings.")
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            width,height,requested_fps=profile(self.policy.mode)
+            # MJPG commonly allows higher USB webcam frame rates. Drivers may
+            # reject any request; actual captured dimensions are authoritative.
+            if requested_fps>30:
+                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+            cap.set(cv2.CAP_PROP_FPS, requested_fps)
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self.source_fps=float(cap.get(cv2.CAP_PROP_FPS) or 0)
             self.ready.emit()
             last_stamp, previous, fps, failures = 0, time.monotonic(), 0.0, 0
             while not self.isInterruptionRequested():
@@ -75,11 +87,20 @@ class CameraWorker(QThread):
                     self.msleep(40)
                     continue
                 failures = 0
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                stamp = max(last_stamp + 1, int(time.monotonic() * 1000))
-                last_stamp = stamp
-                result = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), stamp)
-                height, width = rgb.shape[:2]
+                captured_at=time.monotonic()
+                height,width=frame.shape[:2]
+                self.capture_size=(width,height)
+                iw,ih=inference_size(width,height,self.policy.long_edge)
+                self.processing_size=(iw,ih)
+                work=frame if (iw,ih)==(width,height) else cv2.resize(frame,(iw,ih),interpolation=cv2.INTER_AREA)
+                inference_rgb=cv2.cvtColor(work,cv2.COLOR_BGR2RGB)
+                stamp=max(last_stamp+1,int(captured_at*1000))
+                last_stamp=stamp
+                result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=inference_rgb),stamp)
+                self.policy.observe(time.monotonic()-captured_at,self.source_fps)
+                # Normalize geometry using original dimensions, not rounded
+                # inference sizes. Display the native camera frame.
+                rgb=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
                 hands, poses = [], []
                 for landmarks, categories, world in zip(result.hand_landmarks, result.handedness, result.hand_world_landmarks):
                     # Inference always uses the original camera image. Mirroring is
@@ -96,7 +117,7 @@ class CameraWorker(QThread):
                 now = time.monotonic()
                 fps = .85 * fps + .15 / max(.001, now - previous)
                 previous = now
-                packet = (image, hands, poses, fps, now)
+                packet = (image, hands, poses, fps, captured_at)
                 with self.lock:
                     self.latest = packet
         except Exception as exc:
