@@ -136,6 +136,7 @@ class GestureEngine:
         self.cursor_offset_x = 0.0
         self.cursor_offset_y = 0.0
         self.cursor_smooth = None
+        self.cursor_reanchor = False  # UI enables fingertip restart; legacy engine users retain continuity.
         self.value = 50.0
         self.auto_values = {"Audio": 50.0, "Display": 60.0}
         self.pinch_guard = PinchGuard()
@@ -430,7 +431,11 @@ class GestureEngine:
                     self.cursor_uses_preview = using_preview
                     self.cursor_base = None
                     self.cursor = None
-                    resume = self.resume_position()
+                    # A new open pointing session can begin at the current
+                    # fingertip rather than the previously commanded cursor.
+                    # Hidden previews retain desktop-relative continuity.
+                    reanchor = self.cursor_reanchor and using_preview
+                    resume = None if reanchor else self.resume_position()
                     if resume is not None:
                         self.cursor_base = (resume[0] - self.cursor_offset_x,
                                             resume[1] - self.cursor_offset_y)
