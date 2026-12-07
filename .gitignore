@@ -17,3 +17,6 @@ hand_profile.json
 
 # Optional downloaded GPU models
 models/gpu/
+
+dist-gpu/
+gpu-smoke.json

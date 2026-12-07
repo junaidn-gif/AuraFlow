@@ -87,6 +87,8 @@ def optimize_exposure(cv2,cap,cancelled,clock):
     audit={'selected':None,'trials':[]}
     original_auto=cap.get(cv2.CAP_PROP_AUTO_EXPOSURE)
     original_value=cap.get(cv2.CAP_PROP_EXPOSURE)
+    audit['original_auto']=original_auto if math.isfinite(original_auto) else None
+    audit['original_value']=original_value if math.isfinite(original_value) else None
     baseline=probe_exposure(cv2,cap,cancelled,clock)
     audit['baseline']=baseline
     if not baseline or cancelled(): return audit

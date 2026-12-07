@@ -28,6 +28,22 @@ def run(report):
             rgb=cv2.cvtColor(np.zeros((480,640,3),dtype=np.uint8),cv2.COLOR_BGR2RGB)
             detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb),0)
         result['checks'].append('MediaPipe inference on synthetic frame')
+        from auraflow.gpu import MODEL_ROOT, model_files, adapters, DirectMLDetector
+        if MODEL_ROOT.is_dir():
+            model_files()
+            import onnxruntime as ort
+            if 'DmlExecutionProvider' not in ort.get_available_providers():
+                raise RuntimeError('Bundled DirectML provider unavailable')
+            result['checks'].append('GPU model hashes and DirectML provider import')
+            result['gpu_adapters']=[]
+            for device in adapters():
+                try:
+                    gpu=DirectMLDetector(device)
+                    gpu.detect(np.zeros((480,640,3),dtype=np.uint8))
+                    result['gpu_adapters'].append({'name':device.name,'ok':True})
+                except Exception as exc:
+                    result['gpu_adapters'].append({'name':device.name,'ok':False,'error':str(exc)})
+            result['gpu_hardware_tested']=any(a['ok'] for a in result['gpu_adapters'])
         import sys
         if sys.platform=='win32':
             import pycaw.pycaw

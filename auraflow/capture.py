@@ -94,6 +94,12 @@ class CaptureThread(threading.Thread):
         finally:
             try:
                 if cap is not None:
-                    cap.release()
+                    audit=(self.optimization or {}).get('exposure_optimization') or {}
+                    try:
+                        if audit.get('selected') is not None:
+                            if audit.get('original_value') is not None: cap.set(self.cv2.CAP_PROP_EXPOSURE,audit['original_value'])
+                            if audit.get('original_auto') is not None: cap.set(self.cv2.CAP_PROP_AUTO_EXPOSURE,audit['original_auto'])
+                    finally:
+                        cap.release()
             finally:
                 self.mailbox.finish(error)
