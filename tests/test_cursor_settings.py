@@ -122,9 +122,9 @@ class CursorSettingsTests(unittest.TestCase):
         x, y = engine.update(moved, .23)[0].value
         self.assertAlmostEqual(x, .55)
         self.assertAlmostEqual(y, .62)
-        # Hiding the preview must not reuse a preview-space origin.
+        # Changing coordinate spaces must preserve the current cursor.
         camera_only = Pose('point', .7, fingertip=(.2, .3))
-        self.assertEqual(engine.update(camera_only, .26)[0].value, (.2, .3))
+        self.assertEqual(engine.update(camera_only, .26)[0].value, (x, y))
 
     def test_projection_outside_primary_screen_is_unavailable(self):
         self.assertIsNone(preview_to_screen((.5, .5), (2200, 0, 640, 480), (0, 0, 1920, 1080)))
@@ -204,7 +204,8 @@ class CursorSettingsTests(unittest.TestCase):
             router.single.cursor_gain = 5
             router.single.cursor_smooth = 0
             def p(x, ratio=.85):
-                return Pose('point', ratio, hand=hand, fingertip=(x, .4))
+                return Pose('point', ratio, hand=hand, fingertip=(x, .4),
+                            index_extension=1.0 - max(0, .85-ratio))
             router.update([p(.25)], 0)
             router.update([p(.25)], .2)
             destination = router.update([p(.35)], .23)[0].value

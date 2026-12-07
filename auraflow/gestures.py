@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from collections import deque
 import math
 from .pinch_guard import PinchGuard
+from .cursor_filter import smooth_cursor
 
 CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6),
                (6, 7), (7, 8), (5, 9), (9, 10), (10, 11), (11, 12),
@@ -46,6 +47,7 @@ class Pose:
     geometry: tuple = ()
     fingertip: tuple | None = None
     screen_fingertip: tuple | None = None  # Actual preview position, normalized to primary display.
+    index_extension: float | None = None
 
 
 @dataclass(frozen=True)
@@ -108,7 +110,7 @@ def analyze(points, width=640, height=480, hand=""):
     palm = tuple(sum(points[i][axis] for i in (0, 5, 9, 13, 17)) / 5 for axis in (0, 1))
     # Keep the knuckle reference for non-cursor gestures (zoom and scroll).
     return Pose(kind, ratio, tuple(points[5][:2]), palm, hand,
-                fingertip=tuple(points[8][:2]))
+                fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len)
 
 
 class GestureEngine:
@@ -322,7 +324,7 @@ class GestureEngine:
                 # fingers, or losing the hand mid-click, cannot create a click.
                 arm_threshold = max(.38, self.low + .20)
                 click_threshold = min(.32, max(.24, self.low + .10))
-                guard_active = self.pinch_guard.update(pose.ratio, now, arm_threshold)
+                guard_active = self.pinch_guard.update(pose.ratio, now, arm_threshold, pose.index_extension)
                 if guard_active:
                     self.freeze_cursor()
                     if pose.ratio > arm_threshold:
@@ -360,7 +362,7 @@ class GestureEngine:
                 if now - self.since < .18:
                     return []
                 using_preview = pose.screen_fingertip is not None
-                if self.cursor_clutched and self.cursor is not None:
+                if self.cursor is not None and (self.cursor_clutched or using_preview != self.cursor_uses_preview):
                     # Opening a pinch is NOT a new pointing gesture. Rebase the
                     # input at the reopened fingertip, but keep the output at
                     # the exact pre-pinch cursor position, even at high gain.
@@ -381,8 +383,9 @@ class GestureEngine:
                     self.cursor = target
                 else:
                     tau = self.smooth if self.cursor_smooth is None else self.cursor_smooth
-                    alpha = 1.0 if tau <= 0 else 1 - math.exp(-dt / tau)
-                    self.cursor = tuple(a + (b - a) * alpha for a, b in zip(self.cursor, target))
+                    self.cursor = smooth_cursor(self.cursor, target,
+                                                self.cursor_gain * self.cursor_gain_x,
+                                                self.cursor_gain * self.cursor_gain_y, dt, tau)
                 return [Action("move", self.cursor)]
             elif kind == "peace":
                 self.status = "Two fingers · move up or down to scroll"
