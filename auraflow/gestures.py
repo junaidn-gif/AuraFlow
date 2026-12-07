@@ -26,6 +26,7 @@ class Pose:
     palm: tuple = (0.5, 0.5)
     hand: str = ""
     geometry: tuple = ()
+    fingertip: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -86,9 +87,9 @@ def analyze(points, width=640, height=480, hand=""):
     else:
         kind = "neutral"
     palm = tuple(sum(points[i][axis] for i in (0, 5, 9, 13, 17)) / 5 for axis in (0, 1))
-    # The index knuckle is much steadier than the fingertip while the thumb
-    # closes for a click. Moving the whole hand still moves the pointer.
-    return Pose(kind, ratio, tuple(points[5][:2]), palm, hand)
+    # Keep the knuckle reference for non-cursor gestures (zoom and scroll).
+    return Pose(kind, ratio, tuple(points[5][:2]), palm, hand,
+                fingertip=tuple(points[8][:2]))
 
 
 class GestureEngine:
@@ -96,6 +97,12 @@ class GestureEngine:
         self.mode, self.low, self.high = mode, low, high
         self.smooth, self.hold = smooth, hold
         self.fist_mute = True
+        self.cursor_gain = 1.0
+        self.cursor_gain_x = 1.0
+        self.cursor_gain_y = 1.0
+        self.cursor_offset_x = 0.0
+        self.cursor_offset_y = 0.0
+        self.cursor_smooth = None
         self.value = 50.0
         self.auto_values = {"Audio": 50.0, "Display": 60.0}
         self.reset()
@@ -115,6 +122,12 @@ class GestureEngine:
         self.click_ready = False
         self.progress = 0.0
         self.status = "Waiting for your hand"
+
+    def cursor_target(self, pose):
+        """Absolute fingertip mapping, scaled about the camera center."""
+        x, y = pose.fingertip if pose.fingertip is not None else pose.pointer
+        return (clamp(.5 + (x - .5) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x, .005, .995),
+                clamp(.5 + (y - .5) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y, .005, .995))
 
     def set_mode(self, mode):
         if mode not in MODES:
@@ -288,13 +301,12 @@ class GestureEngine:
                     return []
                 self.click_since = None
                 self.status = "Point to move · pinch to click"
-                # Map the comfortable central camera region to the primary screen.
-                target = (clamp((pose.pointer[0] - .18) / .64, .005, .995),
-                          clamp((pose.pointer[1] - .15) / .65, .005, .995))
+                target = self.cursor_target(pose)
                 if self.cursor is None:
                     self.cursor = target
                 else:
-                    alpha = 1 - math.exp(-dt / max(.03, self.smooth))
+                    tau = self.smooth if self.cursor_smooth is None else self.cursor_smooth
+                    alpha = 1.0 if tau <= 0 else 1 - math.exp(-dt / tau)
                     self.cursor = tuple(a + (b - a) * alpha for a, b in zip(self.cursor, target))
                 if now - self.since >= .18:
                     return [Action("move", self.cursor)]

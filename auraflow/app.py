@@ -6,13 +6,23 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSettings, QStandardPaths
 from PySide6.QtGui import QFont, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,
-    QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox)
+    QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox,QSlider)
 from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .handsfree import HandsFree
 from .gestures import Action, analyze
 from .demo import landmarks
 from .identity import HandIdentity
+
+CURSOR_CONTROLS = (
+    # key, label, slider minimum, maximum, scale, default
+    ('cursor_gain', 'Sensitivity', 50, 500, 100, 1.0),
+    ('cursor_gain_x', 'Horizontal gain', 50, 200, 100, 1.0),
+    ('cursor_gain_y', 'Vertical gain', 50, 200, 100, 1.0),
+    ('cursor_offset_x', 'Horizontal offset', -50, 50, 100, 0.0),
+    ('cursor_offset_y', 'Vertical offset', -50, 50, 100, 0.0),
+    ('cursor_smooth', 'Cursor smoothing', 0, 300, 1000, .10),
+)
 
 STYLE='''
 QWidget { background:#0a1018; color:#e0eaf2; font-family:'Segoe UI'; font-size:13px; }
@@ -33,9 +43,11 @@ QProgressBar { background:#223444; border:0; border-radius:3px; max-height:5px; 
 QProgressBar::chunk { background:#73cedd; border-radius:3px; }
 QScrollArea { border:0; }
 QCheckBox { spacing:10px; padding:6px; }
+QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; }
+QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · pinch → click','Use your right hand. Cursor freezes while pinching.'),
+GUIDE=[('01 / PRECISION','Point → move · pinch → click','Use your right index fingertip. Cursor freezes while pinching.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -72,7 +84,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.7.1 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.8.0 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -107,7 +119,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.7.1  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.0  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -143,6 +155,10 @@ class MainWindow(QMainWindow):
         levels.box.addWidget(self.volume); levels.box.addWidget(self.brightness_meter); sidebar.addWidget(levels)
         guide=button('View all gestures  ↗',role='subtle'); guide.clicked.connect(self.open_guide)
         sidebar.addWidget(guide)
+        cursor_btn=button('Cursor settings','Pointer'); sidebar.addWidget(cursor_btn)
+        self.cursor_panel=self.build_cursor_panel(); sidebar.addWidget(self.cursor_panel)
+        self.cursor_panel.hide()
+        cursor_btn.clicked.connect(lambda: self.cursor_panel.setVisible(self.cursor_panel.isHidden()))
         sidebar.addStretch()
         main.addWidget(side); outer.addLayout(main,1)
         foot=QHBoxLayout()
@@ -156,6 +172,49 @@ class MainWindow(QMainWindow):
             self.demo_choice.currentTextChanged.connect(self.reset_demo)
             foot.addWidget(self.demo_choice)
         outer.addLayout(foot)
+
+    def build_cursor_panel(self):
+        card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
+        card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
+        card.box.addWidget(label('Live changes · saved automatically. Pause gestures if using a physical mouse to adjust.','muted',True))
+        self.cursor_sliders={}; self.cursor_readouts={}
+        for key,title,minimum,maximum,scale,default in CURSOR_CONTROLS:
+            row=QHBoxLayout(); row.addWidget(label(title)); row.addStretch()
+            readout=label('','status'); row.addWidget(readout); card.box.addLayout(row)
+            slider=QSlider(Qt.Orientation.Horizontal); slider.setRange(minimum,maximum)
+            slider.setSingleStep(5 if key=='cursor_smooth' else 1)
+            slider.setValue(round(getattr(self.router.single,key)*scale))
+            self.cursor_sliders[key]=slider; self.cursor_readouts[key]=readout
+            slider.valueChanged.connect(self.apply_cursor_settings)
+            card.box.addWidget(slider)
+        reset=button('Reset cursor defaults'); reset.clicked.connect(self.reset_cursor_settings); card.box.addWidget(reset)
+        self.update_cursor_readouts()
+        return card
+
+    def update_cursor_readouts(self):
+        for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
+            value=self.cursor_sliders[key].value()/scale
+            if key.startswith('cursor_gain'): text=f'{value:.2f}×'
+            elif key.startswith('cursor_offset'): text=f'{value:+.0%}'
+            else: text=f'{round(value*1000)} ms'
+            self.cursor_readouts[key].setText(text)
+
+    def apply_cursor_settings(self, _value=None):
+        for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
+            value=self.cursor_sliders[key].value()/scale
+            setattr(self.router.single,key,value)
+            self.settings.setValue(key,value)
+        self.update_cursor_readouts()
+        # Reset only the position filter; do not re-arm a held pinch.
+        self.router.single.cursor=None
+        if self.worker: self.current_epoch=self.worker.invalidate()
+        self.settings.sync()
+
+    def reset_cursor_settings(self):
+        for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
+            slider=self.cursor_sliders[key]; slider.blockSignals(True)
+            slider.setValue(round(default*scale)); slider.blockSignals(False)
+        self.apply_cursor_settings()
 
     def open_mini(self):
         if self.mini is None:
@@ -399,6 +458,10 @@ class MainWindow(QMainWindow):
         self.router.single.low=max(0,self.settings.value('low',.18,float))
         self.router.single.high=max(self.router.single.low+.25,self.settings.value('high',1.15,float))
         self.router.single.smooth=max(.03,min(.3,self.settings.value('smooth',.10,float)))
+        for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
+            value=self.settings.value(key,default,float)
+            if not math.isfinite(value): value=default
+            setattr(self.router.single,key,max(minimum/scale,min(maximum/scale,value)))
 
     def open_settings(self):
         was_paused=self.router.paused; self.pause(); self.settings_open=True
@@ -413,7 +476,7 @@ class MainWindow(QMainWindow):
         low=QDoubleSpinBox(); low.setRange(0,.7); low.setSingleStep(.02); low.setValue(self.router.single.low)
         high=QDoubleSpinBox(); high.setRange(.4,2); high.setSingleStep(.05); high.setValue(self.router.single.high)
         smooth=QDoubleSpinBox(); smooth.setRange(.03,.3); smooth.setSingleStep(.01); smooth.setValue(self.router.single.smooth)
-        form.addRow('Closed pinch ratio',low); form.addRow('Open pinch ratio',high); form.addRow('Pointer smoothing',smooth)
+        form.addRow('Closed pinch ratio',low); form.addRow('Open pinch ratio',high); form.addRow('Level smoothing',smooth)
         form.addRow('Camera',camera); form.addRow('Display',display); form.addRow(mirror); form.addRow(swap)
         form.addRow(verify); form.addRow('Hand matching',sensitivity)
         form.addRow(label('Enroll both hands using My hands. Stricter matching may reject your own gestures. Tolerant matching may accept more other hands.','muted',True))

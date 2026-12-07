@@ -171,3 +171,8 @@ Potential future improvements (not claims about existing functionality):
 ---
 
 **AuraFlow 2.7.1** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+
+
+### Cursor settings (2.8.0)
+
+Open **Cursor settings** in the dashboard sidebar. Cursor movement follows the right index fingertip instead of the index knuckle. At 1× gain and zero offset, the camera position maps directly to the primary screen (with a small safety margin at the edges). Higher gain amplifies movement about the camera center. Horizontal and vertical gains multiply the overall gain; offsets are percentages of screen width or height. Low gains may limit reachable screen edges. Smoothing is a separate time constant; 0 ms disables it. Changes apply immediately and are saved locally. Reset restores 1× gain, zero offsets and 100 ms smoothing. Pinching still freezes the cursor before clicking; zoom and other gesture references are unchanged. Use Ctrl+Alt+P to pause if needed while adjusting with a physical mouse. No ZED camera support is introduced in this update.
