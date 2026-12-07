@@ -184,9 +184,6 @@ class HandsFree:
                 self.anchor=pose.palm[1]; self.last_emit=now
                 return [Action('scroll',1 if delta>0 else -1)]
             return []
-        if pose.kind == 'point' and pose.hand == 'Left':
-            self.status='Left hand · extend pinky to adjust brightness'
-            return []
         # Left fist = media playback, right fist = mute. No hold/scroll conflict.
         if pose.kind == 'fist' and pose.hand == 'Left':
             self.status='Left fist · hold to play / pause'

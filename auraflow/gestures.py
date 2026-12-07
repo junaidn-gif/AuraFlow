@@ -116,6 +116,7 @@ class GestureEngine:
         self.release_since = None
         self.history = deque()
         self.cursor = None
+        self.cursor_origin = None
         self.scroll_y = None
         self.click_down = False
         self.click_since = None
@@ -124,10 +125,11 @@ class GestureEngine:
         self.status = "Waiting for your hand"
 
     def cursor_target(self, pose):
-        """Absolute fingertip mapping, scaled about the camera center."""
+        """Map the tip on activation, then amplify movement about that tip."""
         x, y = pose.fingertip if pose.fingertip is not None else pose.pointer
-        return (clamp(.5 + (x - .5) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x, .005, .995),
-                clamp(.5 + (y - .5) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y, .005, .995))
+        ox, oy = self.cursor_origin if self.cursor_origin is not None else (x, y)
+        return (clamp(ox + (x - ox) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x, .005, .995),
+                clamp(oy + (y - oy) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y, .005, .995))
 
     def set_mode(self, mode):
         if mode not in MODES:
@@ -154,6 +156,7 @@ class GestureEngine:
             self.history.clear()
             self.scroll_y = None
             self.cursor = None
+            self.cursor_origin = None
             self.click_since = None
             self.click_ready = False
         self.progress = 0.0
@@ -301,6 +304,13 @@ class GestureEngine:
                     return []
                 self.click_since = None
                 self.status = "Point to move · pinch to click"
+                # Anchor at the first confirmed open pointing frame, not at the
+                # screen center or at a previous gesture position.
+                if now - self.since < .18:
+                    return []
+                if self.cursor_origin is None:
+                    self.cursor_origin = pose.fingertip if pose.fingertip is not None else pose.pointer
+                    self.cursor = None
                 target = self.cursor_target(pose)
                 if self.cursor is None:
                     self.cursor = target
@@ -308,8 +318,7 @@ class GestureEngine:
                     tau = self.smooth if self.cursor_smooth is None else self.cursor_smooth
                     alpha = 1.0 if tau <= 0 else 1 - math.exp(-dt / tau)
                     self.cursor = tuple(a + (b - a) * alpha for a, b in zip(self.cursor, target))
-                if now - self.since >= .18:
-                    return [Action("move", self.cursor)]
+                return [Action("move", self.cursor)]
             elif kind == "peace":
                 self.status = "Two fingers · move up or down to scroll"
                 y = pose.pointer[1]

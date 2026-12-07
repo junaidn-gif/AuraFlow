@@ -72,5 +72,5 @@ class HandsFreeTests(unittest.TestCase):
         r=HandsFree(); r.update([pose('peace','Left'),pose('peace')],0)
         self.assertEqual(r.update([pose('peace','Left'),pose('peace')],2),[])
 
-    def test_left_point_is_not_pointer(self):
-        self.assertEqual(hold(HandsFree(),[pose('point','Left')]),[])
+    def test_left_point_is_pointer(self):
+        self.assertEqual(set(hold(HandsFree(),[pose('point','Left')])),{'move'})
