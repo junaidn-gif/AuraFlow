@@ -17,6 +17,12 @@ class LiveDiagnostics:
     def __init__(self, capacity=1800):
         self.samples=deque(maxlen=capacity)
         self.last=None
+        self.background_frames=0
+        self.drag_watchdog_releases=0
+        self.max_tick_gap_ms=0.0
+
+    def tick_gap(self,seconds):
+        if math.isfinite(seconds): self.max_tick_gap_ms=max(self.max_tick_gap_ms,seconds*1000)
 
     def frame(self, stamp, received, fps, capture, inference, hands, timing=None):
         if not math.isfinite(stamp) or not math.isfinite(received):
@@ -60,6 +66,9 @@ class LiveDiagnostics:
             'processing_p95_ms':percentile(values('processing_ms'),.95),
             'capture_queue_p95_ms':percentile(values('queue_ms'),.95),
             'gpu_roi_frames':sum(values('gpu_roi_frame')),
+            'background_frames':self.background_frames,
+            'drag_watchdog_releases':self.drag_watchdog_releases,
+            'max_ui_tick_gap_ms':round(self.max_tick_gap_ms,2),
             'processed_fps':round((len(rows)-1)/duration,2) if duration else None,
             'frame_gap_p50_ms':percentile(gaps,.5),'frame_gap_p95_ms':percentile(gaps,.95),
             'frame_gaps_over_100ms':sum(g>100 for g in gaps),

@@ -1,4 +1,4 @@
-AURAFLOW 2.9.7 — ONE HANDS-FREE WORKSPACE
+AURAFLOW 2.9.8 — ONE HANDS-FREE WORKSPACE
 
 1. Close the old app and extract this ZIP into a new folder.
 2. Use 64-bit Python 3.11 or 3.12 (3.13 remains unsupported by pinned dependencies).
@@ -65,3 +65,5 @@ OPTIONAL GPU: close AuraFlow, run Enable_GPU.bat, then Settings > Processing dev
 CAMERA OPTIMIZER: Settings > Camera performance > Optimize (FPS). Leave optimizer backend/format Auto initially and manual exposure unchecked. Show one hand during GPU startup; export a performance report after testing.
 
 Cursor settings > Calibrate cursor: follow the two movement prompts and review the recommendation. Optimize (FPS) can optionally benchmark exposure; use good lighting. Optional GPU ROI acceleration is experimental and off by default.
+
+Minimize keeps the camera running. Open pointing hand after minimizing; no physical mouse click should be needed. If a synthetic drag is interrupted, the worker releases it automatically.

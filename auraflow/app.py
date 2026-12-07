@@ -5,7 +5,7 @@ import time
 import math
 from dataclasses import replace
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QSettings, QStandardPaths, QPointF
+from PySide6.QtCore import Qt, QTimer, QSettings, QStandardPaths, QPointF, QEvent
 from PySide6.QtGui import QFont, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,
     QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox,QSlider,QApplication,QFileDialog,QMessageBox)
@@ -91,7 +91,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.7 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.8 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -101,6 +101,8 @@ class MainWindow(QMainWindow):
         self.enrollment_label=None
         self.router=HandsFree(drag_enabled=True)
         self.calibration=None
+        self.window_release_guard=False
+        self.last_tick_at=None
         self.diagnostics=LiveDiagnostics()
         self.load_tuning()
         self.camera=None; self.worker=None; self.pointer_worker=None; self.monitor=None
@@ -120,6 +122,7 @@ class MainWindow(QMainWindow):
             # Keep mouse and keyboard input on an independent worker.
             self.pointer_worker=ControlWorker()
             self.pointer_worker.error.connect(self.pointer_error)
+            self.pointer_worker.drag_expired.connect(self.drag_watchdog_released)
             self.worker.start(); self.pointer_worker.start()
         # Poll the latest camera frame at ~60 Hz instead of competing with
         # the webcam's ~30 Hz cadence. Process each actual sample only once.
@@ -136,10 +139,11 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.7  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.8  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
+        minimize=button('Minimize'); minimize.clicked.connect(self.minimize_dashboard); top.addWidget(minimize)
         self.state=label('CONNECTING','chip'); top.addWidget(self.state)
         self.pause_btn=button('Pause','pause'); self.pause_btn.clicked.connect(self.toggle_pause); top.addWidget(self.pause_btn)
         settings=button('Settings','Settings'); settings.clicked.connect(self.open_settings); top.addWidget(settings)
@@ -433,6 +437,31 @@ class MainWindow(QMainWindow):
         if self.camera: self.camera.requestInterruption()
         else: self.restart_pending=False; self.start_camera()
 
+    def release_for_window_transition(self):
+        # Do not pause tracking or require focus to return. End any old
+        # pointer session and discard queued presses, keeping the last
+        # desktop cursor and all user settings.
+        self.router.reset()
+        self.invalidate_controls()
+        self.window_release_guard=True
+
+    def minimize_dashboard(self):
+        self.release_for_window_transition()
+        self.showMinimized()
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type()==QEvent.Type.WindowStateChange and hasattr(self,'router'):
+            was_minimized=bool(event.oldState() & Qt.WindowState.WindowMinimized)
+            if was_minimized!=self.isMinimized() and not self.closing:
+                self.release_for_window_transition()
+
+    def drag_watchdog_released(self,epoch):
+        if self.pointer_worker and epoch==self.pointer_worker.epoch:
+            self.release_for_window_transition()
+            self.diagnostics.drag_watchdog_releases+=1
+            self.feedback.setText('Mouse released after an input interruption · open your hand')
+
     def invalidate_controls(self):
         if self.worker: self.current_epoch=self.worker.invalidate()
         if self.pointer_worker: self.pointer_worker.invalidate()
@@ -450,6 +479,9 @@ class MainWindow(QMainWindow):
     def tick(self):
         if self.closing: return
         now=time.monotonic()
+        if self.last_tick_at is not None:
+            self.diagnostics.tick_gap(now-self.last_tick_at)
+        self.last_tick_at=now
         repaint = self.demo
         if self.monitor and (self.monitor.pause_pressed() or (not self.router.paused and self.monitor.corner_stop())):
             self.pause()
@@ -489,6 +521,7 @@ class MainWindow(QMainWindow):
                     cw,ch=meta.get('capture_size',self.camera.capture_size)
                     iw,ih=meta.get('processing_size',self.camera.processing_size)
                     self.diagnostics.frame(stamp,now,fps,(cw,ch),(iw,ih),sum(p is not None for p in poses),meta)
+                    if self.isMinimized() or not self.isVisible(): self.diagnostics.background_frames+=1
                     capture_fps=meta.get('capture_fps',0)
                     backend=meta.get('backend','CPU (MediaPipe)')
                     if self.active_backend is not None and backend!=self.active_backend:
@@ -507,7 +540,7 @@ class MainWindow(QMainWindow):
             if now-self.last_frame>1.5 and not self.router.paused:
                 self.pause(); self.feedback.setText('Tracking interrupted. Left thumbs-up to resume after tracking returns.')
         if repaint:
-            self.vision.update()
+            if self.isVisible() and not self.isMinimized(): self.vision.update()
             self.sync_mini()
 
     def preview_pose(self, pose):
@@ -545,6 +578,14 @@ class MainWindow(QMainWindow):
             self.vision.progress=len(self.identity.samples)/60
             return
         if self.settings_open: return
+        if self.window_release_guard:
+            visible=[p for p in poses if p is not None]
+            # A still-closed pinch must not press again after the native
+            # window transition. An open pointing hand can resume at once.
+            if visible and not (len(visible)==1 and visible[0].kind=='point' and visible[0].ratio>.55):
+                self.feedback.setText('Open pointing hand to continue')
+                return
+            self.window_release_guard=False
         if not self.demo and self.verification_enabled and not self.identity.verify(poses,now):
             self.diagnostics.block()
             self.router.reset()
@@ -558,6 +599,8 @@ class MainWindow(QMainWindow):
         poses=[p for p in poses if p]
         self.hands.setText('   ·   '.join(p.hand+' hand' for p in poses) or 'No hands in view')
         actions=self.router.update([self.preview_pose(p) for p in poses],now)
+        if not self.demo and self.pointer_worker and self.router.drag is not None:
+            self.pointer_worker.renew_drag()
         if not self.demo:
             if self.router.paused: self.diagnostics.block(paused=True)
             self.diagnostics.actions(actions)

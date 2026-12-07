@@ -237,9 +237,17 @@ class CameraWorker(QThread):
                 detector.close()
 
 
+DRAG_LEASE_SECONDS = .40
+
+
+def drag_lease_expired(last, now):
+    return last is None or now-last > DRAG_LEASE_SECONDS
+
+
 class ControlWorker(QThread):
     result = Signal(str, object, int)
     error = Signal(str, str, int)
+    drag_expired = Signal(int)
 
     def __init__(self):
         super().__init__()
@@ -247,10 +255,17 @@ class ControlWorker(QThread):
         self.queue = deque()
         self.stopping = False
         self.epoch = 0
+        self.drag_heartbeat_at = None
+
+    def renew_drag(self):
+        # Only called for a fresh, valid camera observation of a held drag.
+        with self.condition:
+            self.drag_heartbeat_at = time.monotonic()
 
     def invalidate(self):
         with self.condition:
             self.epoch += 1
+            self.drag_heartbeat_at = None
             self.queue.clear()
             self.queue.append((Action('drag_up'), 0, self.epoch))
             self.condition.notify()
@@ -258,6 +273,8 @@ class ControlWorker(QThread):
 
     def submit(self, action, display=0):
         with self.condition:
+            if action.name == 'drag_down':
+                self.drag_heartbeat_at = time.monotonic()
             if action.name in ("volume", "brightness", "read_audio", "read_display"):
                 self.queue = deque(item for item in self.queue if item[0].name != action.name)
             elif action.name in ("move", "drag_move"):
@@ -285,14 +302,34 @@ class ControlWorker(QThread):
             from .system import SystemController
             controller = SystemController()
             while True:
+                expired = False
                 with self.condition:
-                    self.condition.wait_for(lambda: self.stopping or bool(self.queue))
+                    # Native Windows title-bar/modal loops can suspend Qt's
+                    # frame delivery. Never depend on the GUI to release a
+                    # synthetic mouse press in that situation.
+                    self.condition.wait_for(lambda: self.stopping or bool(self.queue),
+                                            timeout=.05 if controller.drag_held else None)
                     if self.stopping:
                         return
-                    action, display, epoch = self.queue.popleft()
+                    if controller.drag_held and drag_lease_expired(self.drag_heartbeat_at,time.monotonic()):
+                        expired = True
+                    elif self.queue:
+                        action, display, epoch = self.queue.popleft()
+                        expired = action.name=='drag_down' and drag_lease_expired(self.drag_heartbeat_at,time.monotonic())
+                    else:
+                        continue
+                    if expired:
+                        self.epoch += 1
+                        epoch=self.epoch
+                        self.queue.clear()
+                        self.drag_heartbeat_at=None
                 if epoch != self.epoch:
                     continue
                 try:
+                    if expired:
+                        controller.release_drag()
+                        self.drag_expired.emit(epoch)
+                        continue
                     data = controller.perform(action, display)
                     self.result.emit(action.name, data, epoch)
                 except Exception as exc:
@@ -300,7 +337,7 @@ class ControlWorker(QThread):
                         controller.release_drag()
                     except Exception:
                         pass
-                    self.error.emit(action.name, str(exc), epoch)
+                    self.error.emit('drag_up' if expired else action.name, str(exc), epoch)
         except Exception as exc:
             self.error.emit("startup", str(exc), self.epoch)
         finally:
