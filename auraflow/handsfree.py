@@ -1,5 +1,6 @@
 """Single hands-free router. Two-hand actions always suppress single-hand actions."""
 import math
+from dataclasses import replace
 from collections import deque
 from .gestures import GestureEngine, Action, clamp
 from .cursor_filter import smooth_cursor
@@ -21,6 +22,9 @@ class HandsFree:
         self.drag = None
         self.signature = None
         self.point_flicker_since = None
+        self.last_point_pose = None
+        self.last_point_time = None
+        self.point_dropout = False
         self.since = 0
         self.last = None
         self.latched = False
@@ -84,7 +88,45 @@ class HandsFree:
             self.progress = 1
             return [Action('drag_move', self.single.cursor)]
 
+        # Retain an established pointer through uncertain *geometry*, but
+        # never manufacture a new gesture from a neutral hand. A clear
+        # alternate gesture, different hand, or two hands still takes priority.
+        active = (not self.paused and self.signature is not None and
+                  len(self.signature) == 1 and self.signature[0][1] == 'point' and
+                  self.single.cursor is not None and self.last_point_pose is not None and
+                  self.last_point_time is not None and 0 <= now-self.last_point_time <= .12)
+        if active and not poses and self.last_point_pose.point_hint:
+            # Missing observations cannot complete a click. Hold position
+            # briefly; resume only on a new, nearby, same-hand open sample.
+            self.point_dropout = True
+            self.single.click_since = None
+            self.single.click_ready = False
+            self.single.pinch_candidate_cursor = None
+            self.single.pinch_guard.reset()
+            self.status = 'Tracking briefly interrupted'
+            self.progress = 0
+            return []
+        if active and len(poses) == 1:
+            p, old = poses[0], self.last_point_pose
+            nearby = (p.hand == old.hand and math.dist(p.palm, old.palm) < .075 and
+                      p.fingertip is not None and old.fingertip is not None and
+                      math.dist(p.fingertip, old.fingertip) < .10)
+            open_point = p.ratio > max(.50, self.single.low + .20)
+            if self.point_dropout and not (nearby and open_point and
+                                           (p.kind == 'point' or (p.kind == 'neutral' and p.point_hint))):
+                self.reset()
+            elif nearby and open_point and p.kind == 'neutral' and p.point_hint:
+                poses = [replace(p, kind='point')]
+        elif self.point_dropout:
+            self.reset()
+        self.point_dropout = False
+
         actions = self._update(poses, now)
+        if (len(poses) == 1 and poses[0].kind == 'point' and
+                not self.paused and self.single.cursor is not None):
+            self.last_point_pose, self.last_point_time = poses[0], now
+        else:
+            self.last_point_pose = self.last_point_time = None
         if self.drag_enabled and len(poses) == 1:
             for i, action in enumerate(actions):
                 if action.name == 'click' and action.value is not None:

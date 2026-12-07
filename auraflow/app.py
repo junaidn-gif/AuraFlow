@@ -85,7 +85,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.8.9 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.0 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -113,7 +113,10 @@ class MainWindow(QMainWindow):
             self.pointer_worker=ControlWorker()
             self.pointer_worker.error.connect(self.pointer_error)
             self.worker.start(); self.pointer_worker.start()
-        self.timer=QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(33)
+        # Poll the latest camera frame at ~60 Hz instead of competing with
+        # the webcam's ~30 Hz cadence. Process each actual sample only once.
+        self.timer=QTimer(self); self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.timeout.connect(self.tick); self.timer.start(16)
         self.poll=QTimer(self); self.poll.timeout.connect(self.refresh); self.poll.start(4000)
         self.escape=QShortcut(QKeySequence('Escape'),self); self.escape.activated.connect(self.pause)
         if demo:
@@ -125,7 +128,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.9  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.0  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -359,6 +362,7 @@ class MainWindow(QMainWindow):
     def tick(self):
         if self.closing: return
         now=time.monotonic()
+        repaint = self.demo
         if self.monitor and (self.monitor.pause_pressed() or (not self.router.paused and self.monitor.corner_stop())):
             self.pause()
         if self.demo:
@@ -392,21 +396,24 @@ class MainWindow(QMainWindow):
                 image,groups,poses,fps,stamp=packet
                 if now-stamp<.3:
                     self.last_frame=stamp; self.vision.image=image; self.vision.hands=groups
+                    repaint = True
                     self.telemetry.setText(f'{fps:.0f} fps')
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
                     else:
-                        self.ready_at=None; self.process(poses,now)
+                        # Use camera sample timestamps, not GUI scheduling jitter.
+                        self.ready_at=None; self.process(poses,stamp)
             if self.router.drag is not None and now-self.last_frame>.35:
                 self.pause(); self.feedback.setText('Drag released · tracking interrupted')
             if now-self.last_frame>1.5 and not self.router.paused:
                 self.pause(); self.feedback.setText('Tracking interrupted. Left thumbs-up to resume after tracking returns.')
-        self.vision.update()
-        self.sync_mini()
+        if repaint:
+            self.vision.update()
+            self.sync_mini()
 
     def preview_pose(self, pose):
         """Translate the drawn fingertip to actual desktop coordinates."""
-        if pose.kind != 'point' or pose.fingertip is None:
+        if (pose.kind != 'point' and not pose.point_hint) or pose.fingertip is None:
             return pose
         view = self.mini.vision if self.mini is not None and self.mini.isVisible() else self.vision
         if not view.isVisible() or view.window().isMinimized():

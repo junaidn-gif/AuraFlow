@@ -49,6 +49,7 @@ class Pose:
     screen_fingertip: tuple | None = None  # Actual preview position, normalized to primary display.
     index_extension: float | None = None
     screen_palm: tuple | None = None
+    point_hint: bool = False  # Borderline geometry, usable only in an established pointing session.
 
 
 @dataclass(frozen=True)
@@ -108,10 +109,20 @@ def analyze(points, width=640, height=480, hand=""):
         kind = "point"
     else:
         kind = "neutral"
+    # An extended index and folded other fingers may sit exactly on a
+    # classification boundary while the wrist rotates. This is not a new
+    # gesture; expose a conservative hint for the active pointer router.
+    others = (middle, ring, pinky)
+    index_straight = (index == "out" or
+                      (index == "unknown" and distance(8, 0) >= distance(6, 0)
+                       and distance(8, 5) >= distance(6, 5)))
+    point_hint = (index_straight and "out" not in others and
+                  others.count("in") >= 2)
     palm = tuple(sum(points[i][axis] for i in (0, 5, 9, 13, 17)) / 5 for axis in (0, 1))
     # Keep the knuckle reference for non-cursor gestures (zoom and scroll).
     return Pose(kind, ratio, tuple(points[5][:2]), palm, hand,
-                fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len)
+                fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len,
+                point_hint=point_hint)
 
 
 class GestureEngine:
