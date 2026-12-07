@@ -171,6 +171,9 @@ class SystemController:
         elif name == "move":
             self.input.move(value)
         elif name == "click":
+            # A queued/coalesced move must not change the intended click target.
+            if value is not None:
+                self.input.move(value)
             self.input.click()
         elif name == "scroll":
             self.input.scroll(value)

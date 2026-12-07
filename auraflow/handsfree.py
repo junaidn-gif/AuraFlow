@@ -17,6 +17,7 @@ class HandsFree:
     def reset(self):
         self.single.reset()
         self.signature = None
+        self.point_flicker_since = None
         self.since = 0
         self.last = None
         self.latched = False
@@ -89,6 +90,25 @@ class HandsFree:
                 self.release = False
             self.status = 'Close your visible hands briefly to continue'
             return []
+        # A curled index may briefly be classified as a different pose
+        # during a pinch. Freeze, rather than discard a live cursor session.
+        # Only tolerate a short, same-hand interruption; never override
+        # two-hand actions, missing hands, or a switch to the other hand.
+        point_session = (self.signature is not None and len(self.signature) == 1
+                         and self.signature[0][1] == 'point'
+                         and self.single.cursor is not None)
+        if (point_session and len(poses) == 1 and
+                poses[0].hand == self.signature[0][0] and
+                poses[0].kind in ('neutral', 'fist', 'adjust')):
+            if self.point_flicker_since is None:
+                self.point_flicker_since = now
+            if now - self.point_flicker_since < .18:
+                self.single.freeze_cursor()
+                self.single.click_since = None
+                self.status = 'Pointer frozen · keep pointing'
+                self.progress = 0
+                return []
+        self.point_flicker_since = None
         if signature != self.signature:
             self.signature, self.since = signature, now
             self.anchor = None

@@ -136,6 +136,8 @@ class GestureEngine:
         self.cursor = None
         self.cursor_origin = None
         self.cursor_uses_preview = None
+        self.cursor_base = None
+        self.cursor_clutched = False
         self.scroll_y = None
         self.click_down = False
         self.click_since = None
@@ -153,8 +155,14 @@ class GestureEngine:
         """Amplify displacement about the initial on-screen fingertip."""
         x, y = self.cursor_point(pose)
         ox, oy = self.cursor_origin if self.cursor_origin is not None else (x, y)
-        return (clamp(ox + (x - ox) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x, .005, .995),
-                clamp(oy + (y - oy) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y, .005, .995))
+        bx, by = self.cursor_base if self.cursor_base is not None else (ox, oy)
+        return (clamp(bx + (x - ox) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x, .005, .995),
+                clamp(by + (y - oy) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y, .005, .995))
+
+    def freeze_cursor(self):
+        """Keep the last commanded position while the pointing hand pinches."""
+        if self.cursor is not None:
+            self.cursor_clutched = True
 
     def set_mode(self, mode):
         if mode not in MODES:
@@ -183,6 +191,8 @@ class GestureEngine:
             self.cursor = None
             self.cursor_origin = None
             self.cursor_uses_preview = None
+            self.cursor_base = None
+            self.cursor_clutched = False
             self.click_since = None
             self.click_ready = False
         self.progress = 0.0
@@ -312,6 +322,7 @@ class GestureEngine:
                     self.click_ready, self.click_down = True, False
                     self.click_since = None
                 elif pose.ratio < click_threshold:
+                    self.freeze_cursor()
                     self.status = "Pinch held · click"
                     if not self.click_ready or self.click_down:
                         return []
@@ -320,11 +331,12 @@ class GestureEngine:
                     self.progress = clamp((now - self.click_since) / .18)
                     if self.progress >= 1:
                         self.click_down = True
-                        return [Action("click")]
+                        return [Action("click", self.cursor)]
                     return []
                 else:
                     # Freeze through the approach zone. Closing the thumb can
                     # slightly pull the index finger and should not drag the cursor.
+                    self.freeze_cursor()
                     self.status = "Pinch starting · pointer frozen"
                     self.click_since = None
                     return []
@@ -335,10 +347,22 @@ class GestureEngine:
                 if now - self.since < .18:
                     return []
                 using_preview = pose.screen_fingertip is not None
+                if self.cursor_clutched and self.cursor is not None:
+                    # Opening a pinch is NOT a new pointing gesture. Rebase the
+                    # input at the reopened fingertip, but keep the output at
+                    # the exact pre-pinch cursor position, even at high gain.
+                    self.cursor_origin = self.cursor_point(pose)
+                    self.cursor_base = (self.cursor[0] - self.cursor_offset_x,
+                                        self.cursor[1] - self.cursor_offset_y)
+                    self.cursor_uses_preview = using_preview
+                    self.cursor_clutched = False
+                    return [Action("move", self.cursor)]
                 if self.cursor_origin is None or using_preview != self.cursor_uses_preview:
                     self.cursor_origin = self.cursor_point(pose)
                     self.cursor_uses_preview = using_preview
+                    self.cursor_base = None
                     self.cursor = None
+                self.cursor_clutched = False
                 target = self.cursor_target(pose)
                 if self.cursor is None:
                     self.cursor = target

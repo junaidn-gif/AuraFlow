@@ -85,7 +85,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.8.2 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.8.3 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -120,7 +120,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.2  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.3  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -206,9 +206,9 @@ class MainWindow(QMainWindow):
             setattr(self.router.single,key,value)
             self.settings.setValue(key,value)
         self.update_cursor_readouts()
-        # Re-anchor on the next open pointing frame; never re-arm a held pinch.
-        self.router.single.cursor=None
-        self.router.single.cursor_origin=None
+        # A click on a slider can change settings during the pinch itself.
+        # Preserve the cursor session; rebase movement without snapping back.
+        self.router.single.freeze_cursor()
         if self.worker: self.current_epoch=self.worker.invalidate()
         self.settings.sync()
 
