@@ -1,0 +1,91 @@
+"""Capture and inference run independently; only the newest frame survives."""
+from collections import deque
+import threading
+import time
+from .performance import open_camera
+
+
+class LatestFrame:
+    def __init__(self):
+        self.condition=threading.Condition()
+        self.packet=None
+        self.finished=False
+        self.error=None
+        self.sequence=0
+        self.overwritten=0
+        self.times=deque(maxlen=90)
+
+    def put(self, frame, stamp):
+        with self.condition:
+            if self.finished:
+                return
+            self.sequence+=1
+            if self.packet is not None:
+                self.overwritten+=1
+            self.times.append(stamp)
+            elapsed=self.times[-1]-self.times[0]
+            fps=(len(self.times)-1)/elapsed if elapsed>0 else 0.0
+            self.packet=(frame,stamp,self.sequence,fps,self.overwritten)
+            self.condition.notify()
+
+    def take(self, timeout=.1):
+        with self.condition:
+            self.condition.wait_for(lambda:self.packet is not None or self.finished,timeout)
+            if self.finished:
+                return None
+            packet,self.packet=self.packet,None
+            return packet
+
+    def finish(self,error=None):
+        with self.condition:
+            self.finished=True
+            self.error=error
+            self.packet=None
+            self.condition.notify_all()
+
+
+class CaptureThread(threading.Thread):
+    """Own the camera handle from open through release on one thread."""
+    def __init__(self,cv2,index,mode,windows=False):
+        super().__init__(name='AuraFlow capture',daemon=True)
+        self.cv2,self.index,self.mode,self.windows=cv2,index,mode,windows
+        self.mailbox=LatestFrame()
+        self.stop_event=threading.Event()
+        self.reported_fps=0.0
+
+    def stop(self):
+        self.stop_event.set()
+        self.mailbox.finish()
+
+    def run(self):
+        cap=None
+        error=None
+        try:
+            cap,frame,stamp=open_camera(self.cv2,self.index,self.mode,self.windows,self.stop_event.is_set)
+            if cap is None:
+                if not self.stop_event.is_set():
+                    error='Cannot read the camera. Check camera permissions, connection and camera index.'
+                return
+            self.reported_fps=float(cap.get(self.cv2.CAP_PROP_FPS) or 0)
+            self.mailbox.put(frame,stamp)
+            failures=0
+            while not self.stop_event.is_set():
+                ok,frame=cap.read()
+                stamp=time.monotonic()
+                if not ok or frame is None:
+                    failures+=1
+                    if failures>=5:
+                        error='Camera disconnected. Reconnect the camera.'
+                        break
+                    self.stop_event.wait(.04)
+                    continue
+                failures=0
+                self.mailbox.put(frame,stamp)
+        except Exception as exc:
+            error=str(exc)
+        finally:
+            try:
+                if cap is not None:
+                    cap.release()
+            finally:
+                self.mailbox.finish(error)

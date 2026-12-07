@@ -89,7 +89,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.3 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.4 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -133,7 +133,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.3  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.4  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -346,6 +346,7 @@ class MainWindow(QMainWindow):
     def start_camera(self):
         if self.closing or self.camera is not None or self.demo: return
         self.last_error=''; self.state.setText('CONNECTING'); self.feedback.setText('Opening camera…')
+        self.diagnostics=LiveDiagnostics()
         self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str))
         self.camera.ready.connect(self.camera_ready); self.camera.error.connect(self.camera_error)
         self.camera.finished.connect(self.camera_finished); self.camera.start()
@@ -420,13 +421,16 @@ class MainWindow(QMainWindow):
         elif self.camera_live and self.camera:
             packet=self.camera.take_frame()
             if packet:
-                image,groups,poses,fps,stamp=packet
+                image,groups,poses,fps,stamp=packet[:5]
+                meta=packet[5] if len(packet)>5 else {}
                 if now-stamp<.3:
                     self.last_frame=stamp; self.vision.image=image; self.vision.hands=groups
                     repaint = True
-                    cw,ch=self.camera.capture_size; iw,ih=self.camera.processing_size
-                    self.diagnostics.frame(stamp,now,fps,(cw,ch),(iw,ih),sum(p is not None for p in poses))
-                    self.telemetry.setText(f'{fps:.0f} FPS · {cw}×{ch} · track {iw}×{ih}')
+                    cw,ch=meta.get('capture_size',self.camera.capture_size)
+                    iw,ih=meta.get('processing_size',self.camera.processing_size)
+                    self.diagnostics.frame(stamp,now,fps,(cw,ch),(iw,ih),sum(p is not None for p in poses),meta)
+                    capture_fps=meta.get('capture_fps',0)
+                    self.telemetry.setText(f'Cam {capture_fps:.0f} · Track {fps:.0f} FPS · {cw}×{ch} · {iw}×{ih}')
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
                     else:

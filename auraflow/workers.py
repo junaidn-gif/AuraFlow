@@ -12,7 +12,8 @@ from PySide6.QtGui import QImage
 from .gestures import analyze, Action
 from .handsfree import hand_label
 from .identity import features
-from .performance import PerformancePolicy, inference_size, open_camera
+from .performance import PerformancePolicy, inference_size
+from .capture import CaptureThread
 
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
@@ -43,7 +44,7 @@ class CameraWorker(QThread):
         return frame
 
     def run(self):
-        cap, detector = None, None
+        capture, detector = None, None
         try:
             import cv2
             import mediapipe as mp
@@ -60,29 +61,26 @@ class CameraWorker(QThread):
                 min_hand_detection_confidence=.65, min_hand_presence_confidence=.65,
                 min_tracking_confidence=.65)
             detector = vision.HandLandmarker.create_from_options(options)
-            cap,first_frame,first_stamp=open_camera(cv2,self.camera,self.policy.mode,
-                                                    sys.platform=="win32",self.isInterruptionRequested)
-            if cap is None:
-                if self.isInterruptionRequested():
-                    return
-                raise RuntimeError("Cannot read the camera. Close other camera apps, check Windows camera permissions, or select another camera in Settings.")
-            self.source_fps=float(cap.get(cv2.CAP_PROP_FPS) or 0)
-            self.ready.emit()
-            last_stamp, previous, fps, failures = 0, time.monotonic(), 0.0, 0
+            capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=="win32")
+            capture.start()
+            last_stamp, previous, fps = 0, None, 0.0
+            ready=False
             while not self.isInterruptionRequested():
-                if first_frame is not None:
-                    ok,frame,captured_at=True,first_frame,first_stamp
-                    first_frame=None
-                else:
-                    ok,frame=cap.read()
-                    captured_at=time.monotonic()
-                if not ok or frame is None:
-                    failures += 1
-                    if failures >= 5:
-                        raise RuntimeError("Camera disconnected. Reconnect it and start the camera again.")
-                    self.msleep(40)
+                sample=capture.mailbox.take(.1)
+                if sample is None:
+                    if capture.mailbox.finished:
+                        if capture.mailbox.error and not self.isInterruptionRequested():
+                            raise RuntimeError(capture.mailbox.error)
+                        break
                     continue
-                failures = 0
+                frame,captured_at,sequence,capture_fps,overwritten=sample
+                if time.monotonic()-captured_at>.25:
+                    continue
+                if not ready:
+                    self.source_fps=capture.reported_fps
+                    self.ready.emit()
+                    ready=True
+                work_started=time.monotonic()
                 height,width=frame.shape[:2]
                 self.capture_size=(width,height)
                 iw,ih=inference_size(width,height,self.policy.long_edge)
@@ -91,11 +89,12 @@ class CameraWorker(QThread):
                 inference_rgb=cv2.cvtColor(work,cv2.COLOR_BGR2RGB)
                 stamp=max(last_stamp+1,int(captured_at*1000))
                 last_stamp=stamp
+                inference_started=time.monotonic()
                 result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=inference_rgb),stamp)
-                self.policy.observe(time.monotonic()-captured_at,self.source_fps)
+                inference_ms=(time.monotonic()-inference_started)*1000
                 # Normalize geometry using original dimensions, not rounded
                 # inference sizes. Display the native camera frame.
-                rgb=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
+                rgb=inference_rgb if work is frame else cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
                 hands, poses = [], []
                 for landmarks, categories, world in zip(result.hand_landmarks, result.handedness, result.hand_world_landmarks):
                     # Inference always uses the original camera image. Mirroring is
@@ -110,16 +109,26 @@ class CameraWorker(QThread):
                     rgb = cv2.flip(rgb, 1)
                 image = QImage(rgb.data, width, height, rgb.strides[0], QImage.Format.Format_RGB888).copy()
                 now = time.monotonic()
-                fps = .85 * fps + .15 / max(.001, now - previous)
-                previous = now
-                packet = (image, hands, poses, fps, captured_at)
+                if previous is not None:
+                    instantaneous=1/max(.001,now-previous)
+                    fps=instantaneous if fps==0 else .85*fps+.15*instantaneous
+                previous=now
+                processing_ms=(now-work_started)*1000
+                self.policy.observe(processing_ms/1000,capture_fps if sequence>=15 else self.source_fps)
+                meta=dict(capture_fps=capture_fps,capture_sequence=sequence,
+                          capture_overwritten=overwritten,inference_ms=inference_ms,
+                          processing_ms=processing_ms,queue_ms=max(0,(work_started-captured_at)*1000),
+                          capture_size=(width,height),processing_size=(iw,ih))
+                packet = (image, hands, poses, fps, captured_at, meta)
                 with self.lock:
                     self.latest = packet
         except Exception as exc:
             self.error.emit(str(exc))
         finally:
-            if cap is not None:
-                cap.release()
+            if capture is not None:
+                capture.stop()
+                # Do not open a second handle while a driver read is in flight.
+                capture.join()
             if detector is not None:
                 detector.close()
 

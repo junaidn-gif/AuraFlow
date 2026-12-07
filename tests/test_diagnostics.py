@@ -33,3 +33,16 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(d.summary()['frames'],3)
         self.assertEqual(d.summary()['pointer_move_commands'],3)
         self.assertNotIn('0.123456',str(d.samples))
+
+    def test_capture_timing_is_separate_from_processed_fps(self):
+        d=LiveDiagnostics()
+        d.frame(1,1.03,15,(640,480),(640,480),1,dict(capture_sequence=10,
+                 capture_overwritten=4,inference_ms=23,processing_ms=27,queue_ms=3))
+        d.frame(2,2.05,15,(640,480),(640,480),1,dict(capture_sequence=40,
+                 capture_overwritten=19,inference_ms=25,processing_ms=30,queue_ms=20))
+        s=d.summary()
+        self.assertEqual(s['camera_capture_fps'],30)
+        self.assertEqual(s['processed_fps'],1)
+        self.assertEqual(s['capture_frames_overwritten'],15)
+        self.assertEqual(s['inference_p95_ms'],25)
+        self.assertEqual(s['capture_queue_p95_ms'],20)
