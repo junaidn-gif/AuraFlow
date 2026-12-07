@@ -65,7 +65,7 @@ class CursorSettingsTests(unittest.TestCase):
             first = engine.update(Pose('point', .7, fingertip=(.31, .67)), .2)
             self.assertEqual(first[0].value, (.31, .67))
 
-    def test_reactivation_reanchors_and_amplifies_displacement(self):
+    def test_reactivation_preserves_cursor_and_amplifies_displacement(self):
         engine = GestureEngine('Pointer')
         engine.cursor_gain = 3
         engine.cursor_smooth = 0
@@ -76,9 +76,12 @@ class CursorSettingsTests(unittest.TestCase):
         self.assertAlmostEqual(y, .55)
         engine.update(None, .25)
         engine.update(Pose('point', .7, fingertip=(.8, .3)), .3)
-        self.assertEqual(engine.update(Pose('point', .7, fingertip=(.8, .3)), .51)[0].value, (.8, .3))
+        self.assertEqual(engine.update(Pose('point', .7, fingertip=(.8, .3)), .51)[0].value, (x, y))
+        moved = engine.update(Pose('point', .7, fingertip=(.82, .31)), .54)[0].value
+        self.assertAlmostEqual(moved[0], x + .06)
+        self.assertAlmostEqual(moved[1], y + .03)
 
-    def test_either_hand_can_move_and_click_and_switching_reanchors(self):
+    def test_either_hand_can_move_and_click_without_switching_jump(self):
         router = HandsFree()
         router.single.cursor_gain = 4
         router.single.cursor_smooth = 0
@@ -86,7 +89,7 @@ class CursorSettingsTests(unittest.TestCase):
             pose = Pose('point', .7, hand=hand, fingertip=xy)
             router.update([pose], start)
             first = router.update([pose], start + .2)
-            self.assertEqual(first[0].value, xy)
+            self.assertEqual(first[0].value, (.25, .65))
             closed = Pose('point', .1, hand=hand, fingertip=(.5, .5))
             self.assertEqual(router.update([closed], start + .23), [])
             self.assertEqual([a.name for a in router.update([closed], start + .43)], ['click'])
@@ -168,7 +171,7 @@ class CursorSettingsTests(unittest.TestCase):
             self.assertEqual(router.update([p(.26)], .55)[0].value, destination)
             router.update([], .58)
             router.update([p(.7)], .61)
-            self.assertEqual(router.update([p(.7)], .82)[0].value, (.7, .4))
+            self.assertEqual(router.update([p(.7)], .82)[0].value, destination)
 
     def test_pinch_survives_preview_visibility_change_and_setting_change(self):
         engine = GestureEngine('Pointer')
@@ -196,7 +199,7 @@ class CursorSettingsTests(unittest.TestCase):
         router.update([other], .43)
         new = Pose('point', .7, hand='Right', fingertip=(.8, .4))
         router.update([new], .46)
-        self.assertEqual(router.update([new], .67)[0].value, (.8, .4))
+        self.assertEqual(router.update([new], .67)[0].value, (.2, .4))
 
     def test_early_pinch_motion_does_not_displace_click_at_high_gain(self):
         for hand in ('Left', 'Right'):
@@ -220,6 +223,50 @@ class CursorSettingsTests(unittest.TestCase):
                 self.assertEqual(router.update([p(x, ratio)], time), [])
             self.assertEqual(router.update([p(.34,.84)], .67)[0].value, destination)
             self.assertGreater(router.update([p(.35,.84)], .70)[0].value[0], destination[0])
+
+    def test_first_activation_only_and_resume_actual_desktop_position(self):
+        engine = GestureEngine('Pointer')
+        engine.cursor_smooth = 0
+        engine.cursor_gain = 2
+        engine.read_cursor_position = lambda: (.7, .6)
+        def p(x): return Pose('point', .8, fingertip=(x, .4))
+        engine.update(p(.25), 0)
+        self.assertEqual(engine.update(p(.25), .2)[0].value, (.25, .4))
+        engine.reset()
+        engine.update(p(.8), .5)
+        self.assertEqual(engine.update(p(.8), .71)[0].value, (.7, .6))
+        moved = engine.update(p(.85), .74)[0].value
+        self.assertAlmostEqual(moved[0], .8)
+        self.assertAlmostEqual(moved[1], .6)
+
+    def test_tracking_gap_and_two_hands_preserve_cursor(self):
+        router = HandsFree()
+        router.single.cursor_smooth = 0
+        def p(x, hand='Right'): return Pose('point', .8, hand=hand, fingertip=(x, .4))
+        router.update([p(.3)], 0)
+        router.update([p(.3)], .2)
+        destination = router.update([p(.45)], .23)[0].value
+        router.update([p(.8)], 1)
+        self.assertEqual(router.update([p(.8)], 1.2+ .01)[0].value, destination)
+        router.update([p(.7), p(.2,'Left')], 1.24)
+        router.update([p(.2,'Left')], 1.27)
+        self.assertEqual(router.update([p(.2,'Left')], 1.48)[0].value, destination)
+        router.reset()
+        router.update([p(.7)], 1.6)
+        self.assertEqual(router.update([p(.7)], 1.81)[0].value, destination)
+
+    def test_reactivation_uses_tip_not_knuckle_and_retains_offset(self):
+        engine = GestureEngine('Pointer')
+        engine.cursor_smooth = 0
+        engine.cursor_offset_x = .1
+        def p(x, k): return Pose('point', .8, pointer=(k,.4), fingertip=(x,.4))
+        engine.update(p(.2,.1),0)
+        first=engine.update(p(.2,.1),.2)[0].value
+        engine.update(None,.23)
+        engine.update(p(.7,.2),.26)
+        self.assertEqual(engine.update(p(.7,.2),.47)[0].value,first)
+        self.assertEqual(engine.update(p(.7,.8),.5)[0].value,first)
+        self.assertAlmostEqual(engine.update(p(.75,.8),.53)[0].value[0],first[0]+.05)
 
     def test_router_reset_preserves_settings(self):
         router = HandsFree()

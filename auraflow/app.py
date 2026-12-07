@@ -48,7 +48,7 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. With a visible preview, the cursor starts on the fingertip. Pinch to press, move while pinched to drag, open to release.'),
+GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. First use starts at the visible fingertip; later gestures resume from the current cursor. Pinch to press, move while pinched to drag, open to release.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -85,7 +85,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.8.7 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.8.8 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -106,6 +106,7 @@ class MainWindow(QMainWindow):
         if sys.platform=='win32' and not demo:
             from .system import WindowsInput
             self.monitor=WindowsInput(); self.worker=ControlWorker()
+            self.router.single.read_cursor_position=self.monitor.cursor_position
             self.worker.result.connect(self.result); self.worker.error.connect(self.error)
             # Brightness/audio drivers can block for hundreds of milliseconds.
             # Keep mouse and keyboard input on an independent worker.
@@ -124,7 +125,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.7  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.8  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -181,7 +182,7 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('Start at your fingertip in the visible camera preview. At 1× and zero offsets, movement matches the preview (subject to smoothing). Higher gains extend reach. Changes save automatically.','muted',True))
+        card.box.addWidget(label('First use starts at the visible fingertip. Lower and raise your finger to resume from the current cursor; movement follows fingertip displacement. Higher gains extend reach. Changes save automatically.','muted',True))
         self.cursor_sliders={}; self.cursor_readouts={}
         for key,title,minimum,maximum,scale,default in CURSOR_CONTROLS:
             row=QHBoxLayout(); row.addWidget(label(title)); row.addStretch()

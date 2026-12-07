@@ -78,6 +78,16 @@ class WindowsInput:
         if not self.user32.SetCursorPos(round(xy[0] * (width - 1)), round(xy[1] * (height - 1))):
             raise RuntimeError("Windows could not move the pointer.")
 
+    def cursor_position(self):
+        """Read the current cursor in the same primary-screen space as move."""
+        point = wintypes.POINT()
+        width, height = self.user32.GetSystemMetrics(0), self.user32.GetSystemMetrics(1)
+        if width <= 1 or height <= 1 or not self.user32.GetCursorPos(ctypes.byref(point)):
+            return None
+        if not (0 <= point.x < width and 0 <= point.y < height):
+            return None
+        return (point.x / (width - 1), point.y / (height - 1))
+
     def click(self):
         down, up = self.Input(), self.Input()
         down.mi.dwFlags, up.mi.dwFlags = 2, 4

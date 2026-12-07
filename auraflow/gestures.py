@@ -128,6 +128,9 @@ class GestureEngine:
         self.value = 50.0
         self.auto_values = {"Audio": 50.0, "Display": 60.0}
         self.pinch_guard = PinchGuard()
+        # Lifetime state: gesture resets must never forget the last pointer.
+        self.last_cursor = None
+        self.read_cursor_position = None
         self.reset()
 
     def reset(self):
@@ -168,6 +171,25 @@ class GestureEngine:
     def cursor_target(self, pose):
         """Amplify displacement about the initial on-screen fingertip."""
         return tuple(clamp(v, .005, .995) for v in self.cursor_raw_target(pose))
+
+    def remember_cursor(self, xy):
+        self.cursor = xy
+        if xy is not None:
+            self.last_cursor = xy
+
+    def resume_position(self):
+        """Prefer the actual desktop cursor after the first activation."""
+        if self.last_cursor is None:
+            return None
+        if self.read_cursor_position is not None:
+            try:
+                xy = self.read_cursor_position()
+                if xy is not None and len(xy) == 2 and all(
+                        math.isfinite(v) and 0 <= v <= 1 for v in xy):
+                    return tuple(xy)
+            except (OSError, RuntimeError, TypeError, ValueError):
+                pass
+        return self.last_cursor
 
     def freeze_cursor(self):
         """Keep the last commanded position while the pointing hand pinches."""
@@ -360,7 +382,7 @@ class GestureEngine:
                     if self.progress >= 1:
                         self.click_down = True
                         if self.pinch_candidate_cursor is not None:
-                            self.cursor = self.pinch_candidate_cursor
+                            self.remember_cursor(self.pinch_candidate_cursor)
                         return [Action("click", self.cursor)]
                     return []
                 else:
@@ -372,8 +394,8 @@ class GestureEngine:
                     return []
                 self.click_since = None
                 self.status = "Point to move · pinch to click"
-                # Anchor at the first confirmed open pointing frame, not at the
-                # screen center or at a previous gesture position.
+                # First activation starts at the fingertip. Later activations
+                # use the current desktop position and only track tip displacement.
                 if now - self.since < .18:
                     return []
                 using_preview = pose.screen_fingertip is not None
@@ -386,12 +408,20 @@ class GestureEngine:
                                         self.cursor[1] - self.cursor_offset_y)
                     self.cursor_uses_preview = using_preview
                     self.cursor_clutched = False
+                    self.remember_cursor(self.cursor)
                     return [Action("move", self.cursor)]
                 if self.cursor_origin is None or using_preview != self.cursor_uses_preview:
                     self.cursor_origin = self.cursor_point(pose)
                     self.cursor_uses_preview = using_preview
                     self.cursor_base = None
                     self.cursor = None
+                    resume = self.resume_position()
+                    if resume is not None:
+                        self.cursor_base = (resume[0] - self.cursor_offset_x,
+                                            resume[1] - self.cursor_offset_y)
+                        self.cursor_clutched = False
+                        self.remember_cursor(resume)
+                        return [Action("move", resume)]
                 self.cursor_clutched = False
                 raw = self.cursor_raw_target(pose)
                 target = tuple(clamp(v, .005, .995) for v in raw)
@@ -407,6 +437,7 @@ class GestureEngine:
                     self.cursor = smooth_cursor(self.cursor, target,
                                                 self.cursor_gain * self.cursor_gain_x,
                                                 self.cursor_gain * self.cursor_gain_y, dt, tau)
+                self.remember_cursor(self.cursor)
                 return [Action("move", self.cursor)]
             elif kind == "peace":
                 self.status = "Two fingers · move up or down to scroll"

@@ -86,3 +86,11 @@ class DragTests(unittest.TestCase):
         for _ in range(12): w.submit(Action('scroll',1))
         w.submit(Action('drag_up'))
         self.assertEqual(w.queue[-1][0].name,'drag_up')
+
+    def test_drag_cancel_and_new_point_resume_last_drag_location(self):
+        r=HandsFree(drag_enabled=True)
+        start(r)
+        destination=r.update([p(ratio=.1,palm=(.55,.4))],.46)[0].value
+        self.assertEqual(r.update([], .49),[Action('drag_up')])
+        r.update([p(tip=(.8,.8))],.52)
+        self.assertEqual(r.update([p(tip=(.8,.8))],.73),[Action('move',destination)])
