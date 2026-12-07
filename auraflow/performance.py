@@ -7,6 +7,7 @@ CAMERA_PROFILES = {
     'Low': (640,480,30),
     'Balanced': (640,480,30),
     'High': (1280,720,60),
+    'Full HD (1080p)': (1920,1080,60),
 }
 
 
@@ -22,13 +23,13 @@ def inference_size(width,height,long_edge):
 class PerformancePolicy:
     """Measure inference cost, not advertised CPU/RAM or camera FPS.
 
-    Auto lowers inference resolution during sustained overload and restores
-    detail conservatively. Manual modes retain their chosen resolution cap.
+    Auto and Full HD lower inference resolution during sustained overload
+    and restore detail conservatively. Other modes retain their chosen cap.
     """
     def __init__(self, mode='Auto'):
         self.mode=mode if mode in CAMERA_PROFILES else 'Auto'
-        self.levels=(480,640,960,1280)
-        self.index={'Low':0,'Balanced':1,'High':3,'Auto':2}[self.mode]
+        self.levels=(480,640,960,1280,1920) if self.mode=='Full HD (1080p)' else (480,640,960,1280)
+        self.index={'Low':0,'Balanced':1,'High':3,'Auto':2,'Full HD (1080p)':3}[self.mode]
         self.cost=None
         self.count=0
         self.slow=0
@@ -43,7 +44,7 @@ class PerformancePolicy:
             return
         self.cost=seconds if self.cost is None else .90*self.cost+.10*seconds
         self.count+=1
-        if self.mode!='Auto' or self.count<20:
+        if self.mode not in ('Auto','Full HD (1080p)') or self.count<20:
             return
         # If the driver reports 60 FPS but inference cannot keep up, avoid
         # queuing frames. Slow webcams can use their extra time for detail.
@@ -68,6 +69,8 @@ def camera_attempts(mode):
     FOURCC/FPS setting in-place is unreliable on some webcam drivers.
     """
     preferred=profile(mode)
+    if mode=='Full HD (1080p)':
+        return (preferred,(1920,1080,30),(1280,720,60),(640,480,30),None)
     return tuple(dict.fromkeys((preferred,(640,480,30),None)))
 
 
@@ -90,7 +93,7 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False):
                     continue
                 if requested is not None:
                     width,height,fps=requested
-                    if fps>30:
+                    if fps>30 or width>=1920:
                         cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*'MJPG'))
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH,width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)

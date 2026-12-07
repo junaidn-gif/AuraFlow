@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGrid
     QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox,QSlider,QApplication)
 from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
+from .performance import CAMERA_PROFILES
 from .handsfree import HandsFree
 from .gestures import Action, analyze, preview_to_screen
 from .demo import landmarks
@@ -85,7 +86,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.1 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.2 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -128,7 +129,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.1  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.2  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -520,9 +521,9 @@ class MainWindow(QMainWindow):
         dialog=QDialog(self); dialog.setWindowTitle('AuraFlow settings'); form=QFormLayout(dialog)
         camera=QSpinBox(); camera.setRange(0,9); camera.setValue(self.settings.value('camera',0,int))
         display=QSpinBox(); display.setRange(0,9); display.setValue(self.settings.value('display',0,int))
-        performance=QComboBox(); performance.addItems(['Auto','Low','Balanced','High'])
+        performance=QComboBox(); performance.addItems(list(CAMERA_PROFILES))
         selected=self.settings.value('performance','Auto',str)
-        performance.setCurrentText(selected if selected in ('Auto','Low','Balanced','High') else 'Auto')
+        performance.setCurrentText(selected if selected in CAMERA_PROFILES else 'Auto')
         mirror=QCheckBox('Mirror preview'); mirror.setChecked(self.settings.value('mirror',True,bool))
         swap=QCheckBox('Swap anatomical left / right labels'); swap.setChecked(self.settings.value('swap_hands',False,bool))
         verify=QCheckBox('Use enrolled-hand geometry filter'); verify.setChecked(self.verification_enabled)

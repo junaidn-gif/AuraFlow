@@ -110,3 +110,42 @@ class PrecisionTests(unittest.TestCase):
         cv=Mock()
         self.assertEqual(open_camera(cv,0,'Auto',cancelled=lambda:True),(None,None,None))
         cv.VideoCapture.assert_not_called()
+
+
+    def test_full_hd_profile_and_fallback_order(self):
+        mode='Full HD (1080p)'
+        self.assertEqual(profile(mode),(1920,1080,60))
+        self.assertEqual(camera_attempts(mode),((1920,1080,60),(1920,1080,30),
+                                               (1280,720,60),(640,480,30),None))
+        self.assertEqual(inference_size(1920,1080,1280),(1280,720))
+        self.assertEqual(inference_size(1920,1080,1920),(1920,1080))
+
+    def test_full_hd_adapts_tracking_resolution_independently_of_capture(self):
+        mode='Full HD (1080p)'
+        policy=PerformancePolicy(mode)
+        self.assertEqual(policy.long_edge,1280)
+        for _ in range(200): policy.observe(.08,60)
+        self.assertEqual(policy.long_edge,480)
+        for _ in range(1200): policy.observe(.003,60)
+        self.assertEqual(policy.long_edge,1920)
+        self.assertEqual(profile(mode),(1920,1080,60))
+
+    def test_full_hd_fallback_tries_30fps_before_lower_resolution(self):
+        cv=Mock()
+        cv.CAP_ANY=0
+        first,second=Mock(),Mock()
+        first.isOpened.return_value=True
+        second.isOpened.return_value=True
+        first.read.return_value=(False,None)
+        frame=object()
+        second.read.return_value=(True,frame)
+        cv.VideoCapture.side_effect=[first,second]
+        cap,actual,stamp=open_camera(cv,0,'Full HD (1080p)')
+        self.assertIs(cap,second)
+        self.assertIs(actual,frame)
+        self.assertGreater(stamp,0)
+        first.release.assert_called_once()
+        first.set.assert_any_call(cv.CAP_PROP_FPS,60)
+        second.set.assert_any_call(cv.CAP_PROP_FRAME_WIDTH,1920)
+        second.set.assert_any_call(cv.CAP_PROP_FRAME_HEIGHT,1080)
+        second.set.assert_any_call(cv.CAP_PROP_FPS,30)

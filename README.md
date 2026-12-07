@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.9.1** · Python · OpenCV · MediaPipe · Qt
+**Version 2.9.2** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.9.1**.
+4. Confirm the application title says **AuraFlow 2.9.2**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -170,7 +170,7 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.9.1** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.9.2** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
 ### Cursor settings (2.8.8)
@@ -195,3 +195,6 @@ The active pointing session accepts borderline but geometrically plausible point
 Camera performance modes: Auto (720p/60 requested, measured adaptive inference size), Low (480-pixel inference long edge), Balanced (640), High (native up to 1280). Low/Balanced request 640×480 at 30 FPS. Camera drivers may negotiate different resolutions/rates; the dashboard reports actual capture dimensions and processed FPS. A stateful One Euro-style filter uses a smoothed velocity estimate with bounded lag compensation that cannot overshoot the current measured target. Zero smoothing remains exact; resets and pinches clear momentum. All movement retains fractional precision until OS pixel conversion. No synthetic extrapolation between missing observations is used, and no ZED SDK dependency is introduced. Real camera throughput, accuracy and deployment hardware still require benchmarking.
 
 Camera initialization probes the requested profile, then falls back to 640×480/30 FPS and finally driver defaults if needed. Unsupported camera modes do not by themselves prevent starting AuraFlow; a successful live frame is required. Windows camera backends are tried independently.
+
+### Full HD camera mode (2.9.2)
+Settings → Camera performance → Full HD (1080p) requests 1920×1080 at 60 FPS. If the camera cannot deliver a readable frame, the capture probe tries 1080p/30, 720p/60, 480p/30, then driver defaults. The preview uses the actual captured video; the inference long edge adapts between 480 and 1920 pixels based on measured cost, independently of the capture resolution. The driver may silently negotiate different settings; the dashboard shows actual capture dimensions and processed FPS. Auto remains the portable default. Actual 1080p/60 performance requires a capable camera, driver, connection and host.
