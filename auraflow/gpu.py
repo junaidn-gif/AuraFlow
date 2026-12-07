@@ -101,6 +101,28 @@ class Result:
     hand_world_landmarks:list
 
 
+
+def landmark_roi(points):
+    """Conservative rotated crop covering previous full-hand landmarks."""
+    import numpy as np
+    pts=np.asarray(points,dtype=float)[:,:2]
+    if pts.shape!=(21,2) or not np.isfinite(pts).all(): return None
+    axis=pts[9]-pts[0]
+    if np.linalg.norm(axis)<8: return None
+    angle=float(np.degrees(np.arctan2(axis[1],axis[0])))+90
+    center=(pts.min(axis=0)+pts.max(axis=0))/2
+    side=float(np.max(np.linalg.norm(pts-center,axis=1))*3.2)
+    if side<30: return None
+    return (float(center[0]),float(center[1]),side,angle)
+
+
+def roi_matches(previous, current, old_label, new_label, confidence, side):
+    import numpy as np
+    if old_label!=new_label or confidence<.8: return False
+    a=np.asarray(previous); b=np.asarray(current)
+    if a.shape!=(21,3) or b.shape!=(21,3) or not np.isfinite(b).all(): return False
+    return float(np.median(np.linalg.norm(a[:,:2]-b[:,:2],axis=1)))<side*.18
+
 class DirectMLDetector:
     def __init__(self, device):
         import onnxruntime as ort
@@ -112,20 +134,42 @@ class DirectMLDetector:
         self.palm=PalmDetection(str(palm),providers)
         self.hand=HandLandmark(str(hand),providers)
         self.label=f'DirectML GPU {device.index}: {device.name}'
+        self.roi_state=None; self.last_roi=False
         # Warm up both graphs, including the landmark graph when no hand is visible.
         import numpy as np
         dummy=np.zeros((224,224,3),dtype=np.uint8)
         self.palm.detect(dummy,.65)
         self.hand.predict(dummy,np.array([[1,112,112,80,112,150,112,90]],dtype=np.float32))
 
-    def detect(self,bgr):
+    def detect(self,bgr,allow_roi=False):
+        import numpy as np
         h,w=bgr.shape[:2]
+        self.last_roi=False
+        old=self.roi_state
+        self.roi_state=None
+        if allow_roi and old is not None:
+            previous,label,shape,stamp=old
+            crop=landmark_roi(previous)
+            if shape==(h,w) and time.monotonic()-stamp<.08 and crop is not None:
+                predicted=self.hand.predict(bgr,np.zeros((1,8),dtype=np.float32),rois=[crop])
+                pts,world,presence,labels=predicted
+                if len(pts)==1 and presence[0]>=.8 and roi_matches(previous,pts[0],label,labels[0]>=.5,max(labels[0],1-labels[0]),crop[2]):
+                    self.last_roi=True
+                    return self.make_result(predicted,w,h)
         palms=self.palm.detect(bgr,.65)
         # Preserve ambiguous extra hands as observations so the router cannot
         # silently treat a crowded scene as a single hand.
         if len(palms)>2:
             return Result([],[],[])
-        landmarks,world,scores,handedness=self.hand.predict(bgr,palms)
+        predicted=self.hand.predict(bgr,palms)
+        landmarks,world,scores,handedness=predicted
+        if len(palms)==1 and len(landmarks)==1 and scores[0]>=.8 and max(handedness[0],1-handedness[0])>=.8:
+            self.roi_state=(landmarks[0].copy(),handedness[0]>=.5,(h,w),time.monotonic())
+        return self.make_result(predicted,w,h)
+
+    @staticmethod
+    def make_result(predicted,w,h):
+        landmarks,world,scores,handedness=predicted
         result=Result([],[],[])
         for pts,xyz,presence,left in zip(landmarks,world,scores,handedness):
             if presence<.65:

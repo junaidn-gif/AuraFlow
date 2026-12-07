@@ -13,6 +13,7 @@ from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .performance import CAMERA_PROFILES
 from .gpu import adapters, choices
+from .calibration import Calibration, recommend
 from .diagnostics import LiveDiagnostics, system_summary
 from . import __version__
 from .handsfree import HandsFree
@@ -90,7 +91,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.6 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.7 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -99,6 +100,7 @@ class MainWindow(QMainWindow):
         self.identity.threshold=threshold if threshold in (.07,.10,.14) else .10
         self.enrollment_label=None
         self.router=HandsFree(drag_enabled=True)
+        self.calibration=None
         self.diagnostics=LiveDiagnostics()
         self.load_tuning()
         self.camera=None; self.worker=None; self.pointer_worker=None; self.monitor=None
@@ -134,7 +136,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.6  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.7  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -228,9 +230,56 @@ class MainWindow(QMainWindow):
             self.cursor_sliders[key]=slider; self.cursor_readouts[key]=readout
             slider.valueChanged.connect(self.apply_cursor_settings)
             card.box.addWidget(slider)
+        calibrate=button('Calibrate cursor'); calibrate.clicked.connect(self.open_calibration); card.box.addWidget(calibrate)
         reset=button('Reset cursor defaults'); reset.clicked.connect(self.reset_cursor_settings); card.box.addWidget(reset)
         self.update_cursor_readouts()
         return card
+
+    def open_calibration(self):
+        if self.demo or not self.camera_live:
+            QMessageBox.information(self,'Cursor calibration','A live camera is required.')
+            return
+        was_paused=self.router.paused
+        self.pause(); self.settings_open=True
+        self.calibration=Calibration()
+        dialog=QDialog(self); dialog.setWindowTitle('Cursor calibration'); dialog.resize(440,220)
+        box=QVBoxLayout(dialog)
+        text=label('Hold one pointing hand steady for 3 seconds, then sweep through your comfortable horizontal and vertical range for 6 seconds. Keep the other hand out of view. No desktop actions will run.','status',True)
+        box.addWidget(text)
+        start=button('Start calibration'); box.addWidget(start)
+        apply=button('Apply recommended settings'); apply.setEnabled(False); box.addWidget(apply)
+        cancel=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel); cancel.rejected.connect(dialog.reject); box.addWidget(cancel)
+        timer=QTimer(dialog); timer.setInterval(100)
+        deadline=[0.0]; recommendation={}
+        def begin():
+            self.calibration=Calibration(); self.calibration.phase='steady'
+            deadline[0]=time.monotonic()+3
+            start.setEnabled(False); apply.setEnabled(False); timer.start()
+        def tick():
+            c=self.calibration
+            left=max(0,deadline[0]-time.monotonic())
+            if c.phase=='steady' and left<=0:
+                c.phase='sweep'; deadline[0]=time.monotonic()+6; left=6
+            if c.phase=='sweep' and left<=0:
+                timer.stop(); c.phase='done'; start.setEnabled(True)
+                try:
+                    recommendation.update(recommend(c.steady,c.sweep))
+                    text.setText(f"Recommended sensitivity {recommendation['cursor_gain']:.2f}× · horizontal {recommendation['cursor_gain_x']:.2f}× · vertical {recommendation['cursor_gain_y']:.2f}× · smoothing {recommendation['cursor_smooth']*1000:.0f} ms")
+                    apply.setEnabled(True)
+                except ValueError as exc: text.setText(str(exc))
+                return
+            text.setText(('Hold pointing hand steady' if c.phase=='steady' else 'Sweep left/right and up/down')+f' · {math.ceil(left)} s')
+        start.clicked.connect(begin); timer.timeout.connect(tick); apply.clicked.connect(dialog.accept)
+        try:
+            if dialog.exec()==QDialog.DialogCode.Accepted and recommendation:
+                for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
+                    if key in recommendation:
+                        slider=self.cursor_sliders[key]; slider.blockSignals(True)
+                        slider.setValue(round(recommendation[key]*scale)); slider.blockSignals(False)
+                self.apply_cursor_settings()
+        finally:
+            timer.stop(); self.calibration=None; self.settings_open=False
+            self.router.reset(); self.router.paused=was_paused
 
     def update_cursor_readouts(self):
         for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
@@ -355,8 +404,9 @@ class MainWindow(QMainWindow):
         self.active_backend=None
         options=dict(backend=self.settings.value('camera_backend','Auto',str),
                      compression=self.settings.value('camera_format','Auto',str),
-                     exposure=self.settings.value('exposure_value',-5,int) if self.settings.value('manual_exposure',False,bool) else None)
-        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str),self.settings.value('accelerator','auto',str),options)
+                     exposure=self.settings.value('exposure_value',-5,int) if self.settings.value('manual_exposure',False,bool) else None,
+                     auto_exposure=self.settings.value('auto_exposure_optimize',False,bool))
+        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str),self.settings.value('accelerator','auto',str),options,self.settings.value('gpu_roi',False,bool))
         self.camera.progress.connect(self.feedback.setText)
         self.camera.ready.connect(self.camera_ready); self.camera.error.connect(self.camera_error)
         self.camera.finished.connect(self.camera_finished); self.camera.start()
@@ -482,6 +532,10 @@ class MainWindow(QMainWindow):
         return replace(pose, screen_fingertip=xy, screen_palm=palm)
 
     def process(self,poses,now):
+        if self.calibration is not None:
+            valid=[p for p in poses if p is not None]
+            if len(valid)==1: self.calibration.observe(self.preview_pose(valid[0]))
+            return
         if self.identity.pending and not self.demo:
             completed=self.identity.enroll(poses,now)
             if completed:
@@ -580,6 +634,8 @@ class MainWindow(QMainWindow):
         camera_backend.setCurrentText(self.settings.value('camera_backend','Auto',str))
         camera_format=QComboBox(); camera_format.addItems(['Auto','MJPG','YUY2'])
         camera_format.setCurrentText(self.settings.value('camera_format','Auto',str))
+        auto_exposure=QCheckBox('Benchmark exposure automatically (optimizer)'); auto_exposure.setChecked(self.settings.value('auto_exposure_optimize',False,bool))
+        gpu_roi=QCheckBox('GPU ROI acceleration (experimental)'); gpu_roi.setChecked(self.settings.value('gpu_roi',False,bool))
         manual_exposure=QCheckBox('Manual exposure (driver-dependent)'); manual_exposure.setChecked(self.settings.value('manual_exposure',False,bool))
         exposure_value=QSpinBox(); exposure_value.setRange(-10,-3); exposure_value.setValue(self.settings.value('exposure_value',-5,int))
         accelerator=QComboBox()
@@ -598,7 +654,8 @@ class MainWindow(QMainWindow):
         form.addRow('Closed pinch ratio',low); form.addRow('Open pinch ratio',high); form.addRow('Level smoothing',smooth)
         form.addRow('Camera',camera); form.addRow('Camera performance',performance)
         form.addRow('Optimizer backend',camera_backend); form.addRow('Optimizer format',camera_format)
-        form.addRow(manual_exposure); form.addRow('Exposure value (optimizer)',exposure_value)
+        form.addRow(auto_exposure); form.addRow(manual_exposure); form.addRow('Exposure value (optimizer)',exposure_value)
+        form.addRow(gpu_roi)
         form.addRow(label('Optimize (FPS) benchmarks real camera read rates before enabling controls. Keep normal exposure unless testing in good light.','muted',True))
         form.addRow('Processing device',accelerator)
         form.addRow(label('GPU is experimental. Run Enable_GPU.bat first. Show one hand during GPU startup to align labels. Hover over FPS for the active backend.','muted',True))
@@ -617,6 +674,8 @@ class MainWindow(QMainWindow):
             self.settings.setValue('accelerator',accelerator.currentData())
             self.settings.setValue('camera_backend',camera_backend.currentText())
             self.settings.setValue('camera_format',camera_format.currentText())
+            self.settings.setValue('auto_exposure_optimize',auto_exposure.isChecked())
+            self.settings.setValue('gpu_roi',gpu_roi.isChecked())
             self.settings.setValue('manual_exposure',manual_exposure.isChecked())
             self.settings.setValue('exposure_value',exposure_value.value())
             self.settings.setValue('hand_threshold',self.identity.threshold)

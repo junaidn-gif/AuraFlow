@@ -322,7 +322,7 @@ class HandLandmark:
         rgb = crop[:, :, ::-1].astype(np.float32) / 255.0
         return np.transpose(rgb, (2, 0, 1))
 
-    def predict(self, image: np.ndarray, palms: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    def predict(self, image: np.ndarray, palms: np.ndarray, rois=None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Predict 21 landmarks for every detected palm of a full image.
 
         Args:
@@ -342,8 +342,8 @@ class HandLandmark:
             return empty, empty.copy(), np.empty(0, dtype=np.float32), np.empty(0, dtype=np.float32)
 
         blobs, inverses, z_scales = [], [], []
-        for palm in palms:
-            roi = palm_roi(palm)
+        for index,palm in enumerate(palms):
+            roi = palm_roi(palm) if rois is None else rois[index]
             crop, inverse = warp_roi(image, roi, HAND_INPUT_SIZE)
             blobs.append(self._preprocess(crop))
             inverses.append(inverse)

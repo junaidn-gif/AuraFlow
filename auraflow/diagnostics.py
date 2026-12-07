@@ -24,7 +24,7 @@ class LiveDiagnostics:
         gap=None if self.last is None else max(0,(stamp-self.last)*1000)
         self.last=stamp
         timing=timing or {}
-        safe_timing={k:v for k,v in timing.items() if k in ('capture_fps','capture_sequence','capture_overwritten','inference_ms','processing_ms','queue_ms') and isinstance(v,(int,float)) and math.isfinite(v)}
+        safe_timing={k:v for k,v in timing.items() if k in ('capture_fps','capture_sequence','capture_overwritten','inference_ms','processing_ms','queue_ms','gpu_roi_frame') and isinstance(v,(int,float)) and math.isfinite(v)}
         self.samples.append(dict(stamp=stamp, age=max(0,(received-stamp)*1000), timing=safe_timing,
             gap=gap, fps=fps, capture=tuple(capture), inference=tuple(inference),
             hands=hands, moves=0, drag_moves=0, clicks=0, blocked=False, paused=False))
@@ -59,6 +59,7 @@ class LiveDiagnostics:
             'processing_p50_ms':percentile(values('processing_ms'),.5),
             'processing_p95_ms':percentile(values('processing_ms'),.95),
             'capture_queue_p95_ms':percentile(values('queue_ms'),.95),
+            'gpu_roi_frames':sum(values('gpu_roi_frame')),
             'processed_fps':round((len(rows)-1)/duration,2) if duration else None,
             'frame_gap_p50_ms':percentile(gaps,.5),'frame_gap_p95_ms':percentile(gaps,.95),
             'frame_gaps_over_100ms':sum(g>100 for g in gaps),

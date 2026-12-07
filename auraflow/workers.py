@@ -29,12 +29,13 @@ class CameraWorker(QThread):
     error = Signal(str)
     progress = Signal(str)
 
-    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto', accelerator='auto', camera_options=None):
+    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto', accelerator='auto', camera_options=None, gpu_roi=False):
         super().__init__()
         self.camera, self.mirror, self.swap = camera, mirror, swap
         self.policy = PerformancePolicy(performance)
         self.accelerator=accelerator
         self.camera_options=camera_options or {}
+        self.gpu_roi=gpu_roi
         self.optimization=None
         self.backend='CPU (MediaPipe)'
         self.backend_note=''
@@ -89,6 +90,7 @@ class CameraWorker(QThread):
             capture.start()
             last_stamp, previous, fps = 0, None, 0.0
             ready=False
+            roi_allowed=False
             while not self.isInterruptionRequested():
                 sample=capture.mailbox.take(.1)
                 if sample is None:
@@ -119,7 +121,15 @@ class CameraWorker(QThread):
                 cpu_image=mp.Image(image_format=mp.ImageFormat.SRGB,data=inference_rgb)
                 if gpu is not None and not manual_pending:
                     try:
-                        result=gpu.detect(work)
+                        result=gpu.detect(work,allow_roi=self.gpu_roi and roi_allowed)
+                        if gpu.last_roi:
+                            # Only open pointing samples can skip full palm detection.
+                            # All possible clicks, other gestures and ambiguous poses
+                            # require a fresh full-frame result.
+                            pts=[(lm.x,lm.y) for lm in result.hand_landmarks[0]] if len(result.hand_landmarks)==1 else []
+                            hint=analyze(pts,width,height) if len(pts)==21 else None
+                            if hint is None or hint.kind!='point' or hint.ratio<=.55:
+                                result=gpu.detect(work)
                     except Exception as exc:
                         gpu=None; self.backend='CPU (MediaPipe)'
                         self.backend_note='GPU runtime failure; CPU fallback: '+str(exc)
@@ -196,6 +206,7 @@ class CameraWorker(QThread):
                     pose = analyze(points, width, height, hand)
                     geometry = features([(p.x,p.y,p.z) for p in world]) if categories[0].score >= .85 else ()
                     poses.append(replace(pose, geometry=geometry) if pose else None)
+                roi_allowed=(len(poses)==1 and poses[0] is not None and poses[0].kind=='point' and poses[0].ratio>.55)
                 if self.mirror:
                     rgb = cv2.flip(rgb, 1)
                 image = QImage(rgb.data, width, height, rgb.strides[0], QImage.Format.Format_RGB888).copy()
@@ -210,7 +221,8 @@ class CameraWorker(QThread):
                           capture_overwritten=overwritten,inference_ms=inference_ms,
                           processing_ms=processing_ms,queue_ms=max(0,(work_started-captured_at)*1000),
                           capture_size=(width,height),processing_size=(iw,ih),
-                          backend=self.backend,backend_note=self.backend_note)
+                          backend=self.backend,backend_note=self.backend_note,
+                          gpu_roi_frame=int(gpu is not None and gpu.last_roi))
                 packet = (image, hands, poses, fps, captured_at, meta)
                 with self.lock:
                     self.latest = packet
