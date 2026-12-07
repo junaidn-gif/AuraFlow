@@ -85,7 +85,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.8.6 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.8.7 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -95,7 +95,7 @@ class MainWindow(QMainWindow):
         self.enrollment_label=None
         self.router=HandsFree(drag_enabled=True)
         self.load_tuning()
-        self.camera=None; self.worker=None; self.monitor=None
+        self.camera=None; self.worker=None; self.pointer_worker=None; self.monitor=None
         self.demo=demo; self.closing=False; self.camera_live=False
         self.ready_at=None; self.last_frame=0; self.demo_start=time.monotonic()
         self.last_error=''; self.current_epoch=0
@@ -107,7 +107,11 @@ class MainWindow(QMainWindow):
             from .system import WindowsInput
             self.monitor=WindowsInput(); self.worker=ControlWorker()
             self.worker.result.connect(self.result); self.worker.error.connect(self.error)
-            self.worker.start()
+            # Brightness/audio drivers can block for hundreds of milliseconds.
+            # Keep mouse and keyboard input on an independent worker.
+            self.pointer_worker=ControlWorker()
+            self.pointer_worker.error.connect(self.pointer_error)
+            self.worker.start(); self.pointer_worker.start()
         self.timer=QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(33)
         self.poll=QTimer(self); self.poll.timeout.connect(self.refresh); self.poll.start(4000)
         self.escape=QShortcut(QKeySequence('Escape'),self); self.escape.activated.connect(self.pause)
@@ -120,7 +124,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.6  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.7  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -210,8 +214,9 @@ class MainWindow(QMainWindow):
         # Preserve the cursor session; rebase movement without snapping back.
         self.router.single.freeze_cursor()
         # Invalidate would cancel an in-progress drag on this very slider.
-        if self.worker and self.router.drag is None: self.current_epoch=self.worker.invalidate()
-        self.settings.sync()
+        if self.worker and self.router.drag is None: self.invalidate_controls()
+        # QSettings persists changes automatically; avoid blocking the GUI
+        # on disk writes for each individual slider movement.
 
     def reset_cursor_settings(self):
         for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
@@ -336,9 +341,13 @@ class MainWindow(QMainWindow):
         if self.camera: self.camera.requestInterruption()
         else: self.restart_pending=False; self.start_camera()
 
+    def invalidate_controls(self):
+        if self.worker: self.current_epoch=self.worker.invalidate()
+        if self.pointer_worker: self.pointer_worker.invalidate()
+
     def pause(self):
         self.router.paused=True; self.router.reset(); self.ready_at=None
-        if self.worker: self.current_epoch=self.worker.invalidate()
+        self.invalidate_controls()
         self.state.setText('PAUSED'); self.pause_btn.setText('Resume')
 
     def toggle_pause(self):
@@ -427,7 +436,7 @@ class MainWindow(QMainWindow):
         if self.settings_open: return
         if not self.demo and self.verification_enabled and not self.identity.verify(poses,now):
             self.router.reset()
-            if self.worker: self.current_epoch=self.worker.invalidate()
+            self.invalidate_controls()
             self.action_until=0
             self.feedback.setText(self.identity.status); self.vision.status=self.identity.status
             self.vision.progress=0
@@ -438,14 +447,15 @@ class MainWindow(QMainWindow):
         self.hands.setText('   ·   '.join(p.hand+' hand' for p in poses) or 'No hands in view')
         for action in self.router.update([self.preview_pose(p) for p in poses],now):
             if action.name=='toggle_pause':
-                if self.worker: self.current_epoch=self.worker.invalidate()
+                self.invalidate_controls()
             elif self.demo:
                 if action.name=='volume': self.volume.set_level(action.value)
                 elif action.name=='brightness': self.brightness_meter.set_level(action.value)
                 if action.name in ('tab_next','tab_previous','app_next','app_previous','close_app'):
                     self.acknowledge_tab(action.name, demo=True)
             elif self.worker and not self.router.paused:
-                self.worker.submit(action,self.settings.value('display',0,int))
+                target = self.worker if action.name in ('volume','brightness','mute','read_audio','read_display') else (self.pointer_worker or self.worker)
+                target.submit(action,self.settings.value('display',0,int))
         status=self.error_message if now<self.error_until else self.action_message if now<self.action_until else self.router.status
         self.feedback.setText(status); self.vision.status=self.router.status
         self.tab_status.setText('Ready · open your hand for the next gesture.' if self.router.reset_fist_held else 'Close your hand for a moment, then swipe again.' if self.router.tab_blocked or self.router.app_blocked else 'Swipe → loose fist → swipe again. Keep your hand in view.')
@@ -474,8 +484,15 @@ class MainWindow(QMainWindow):
         if 'brightness' in data: self.brightness_meter.set_level(data['brightness'])
         if name in ('tab_next','tab_previous','app_next','app_previous','close_app'): self.acknowledge_tab(name)
 
+    def pointer_error(self,name,message,epoch):
+        if self.pointer_worker and epoch != self.pointer_worker.epoch: return
+        self.show_control_error(name,message)
+
     def error(self,name,message,epoch):
         if self.worker and epoch != self.worker.epoch: return
+        self.show_control_error(name,message)
+
+    def show_control_error(self,name,message):
         self.error_message=message; self.error_until=time.monotonic()+4
         self.feedback.setText(message)
         if name in ('move','click','drag_down','drag_move','drag_up','startup'): self.pause()
@@ -529,8 +546,10 @@ class MainWindow(QMainWindow):
             self.mini.hide()
         if self.camera: self.camera.requestInterruption()
         if self.worker: self.worker.stop()
+        if self.pointer_worker: self.pointer_worker.stop()
+        self.settings.sync()
         # Keep Qt and workers alive until their blocking operations finish.
-        active=any(w is not None and w.isRunning() for w in (self.camera,self.worker))
+        active=any(w is not None and w.isRunning() for w in (self.camera,self.worker,self.pointer_worker))
         if active:
             event.ignore(); QTimer.singleShot(100,self.close)
         else: event.accept()

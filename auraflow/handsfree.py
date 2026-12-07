@@ -75,8 +75,10 @@ class HandsFree:
                     return []
                 d['moving'] = True
             gx, gy = d['gain']
-            target = (clamp(d['base'][0]+dx*gx,.005,.995),
-                      clamp(d['base'][1]+dy*gy,.005,.995))
+            raw = (d['base'][0]+dx*gx,d['base'][1]+dy*gy)
+            target = tuple(clamp(v,.005,.995) for v in raw)
+            if raw != target:
+                d['base'] = tuple(b+t-r for b,t,r in zip(d['base'],target,raw))
             self.single.cursor = smooth_cursor(self.single.cursor,target,gx,gy,dt,d['smooth'])
             self.status = 'Dragging · open pinch to release'
             self.progress = 1

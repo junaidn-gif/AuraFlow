@@ -15,7 +15,4 @@ def smooth_cursor(current, target, gain_x, gain_y, dt, smoothing):
     speed = error / max(.016, smoothing, dt)
     tau = smoothing / (1 + min(5.0, 5 * speed))
     alpha = 1 - math.exp(-dt / max(.008, tau))
-    # Subpixel-scale deadband avoids continual Windows cursor churn.
-    if math.hypot(dx, dy) <= .00065:
-        return current
     return (current[0] + dx * alpha, current[1] + dy * alpha)

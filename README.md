@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.8.6** · Python · OpenCV · MediaPipe · Qt
+**Version 2.8.7** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.8.6**.
+4. Confirm the application title says **AuraFlow 2.8.7**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -170,7 +170,7 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.8.6** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.8.7** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
 ### Cursor settings (2.8.5)
@@ -181,3 +181,6 @@ Pinch stabilization (2.8.5): a strong closing trend or corroborating index curl 
 
 ### Pinch and drag (2.8.6)
 Point at a slider thumb, pinch until the hold is confirmed (~180 ms), keep the pinch closed and move the whole hand. Open the pinch to release. A stationary pinch acts as a normal click on release. Palm displacement drives dragging to avoid fingertip deformation; sensitivity and smoothing are held constant for each drag. Pause, lost tracking, switching hands, two-hand gestures and shutdown release the held mouse button. Windows system-wide drag support is enabled in the dashboard; the camera-independent router defaults to legacy click behavior unless drag_enabled=True is supplied. Physical webcam and real Windows slider interactions require live verification.
+
+### Continuous cursor motion (2.8.7)
+Early pinch evidence now records the aim position without freezing ordinary open-hand movement. Motion locks only near contact and confirmed clicks use the recorded target. Removed the filter deadband and screen-edge overshoot; pointer and keyboard actions use a separate worker from potentially slow audio/brightness calls. Existing drag and sensitivity settings remain supported. Physical webcam and Windows pointer behavior still require live validation.

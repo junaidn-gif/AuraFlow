@@ -209,7 +209,10 @@ class CursorSettingsTests(unittest.TestCase):
             router.update([p(.25)], 0)
             router.update([p(.25)], .2)
             destination = router.update([p(.35)], .23)[0].value
-            for time, ratio, x in [(.26,.81,.34),(.29,.7,.32),(.32,.5,.30),(.35,.1,.28)]:
+            # Early evidence records the aim without falsely freezing open movement.
+            for time, ratio, x in [(.26,.81,.34),(.29,.7,.32)]:
+                self.assertEqual([a.name for a in router.update([p(x, ratio)], time)], ['move'])
+            for time, ratio, x in [(.32,.5,.30),(.35,.1,.28)]:
                 self.assertEqual(router.update([p(x, ratio)], time), [])
             click = router.update([p(.28, .1)], .55)[0]
             self.assertEqual((click.name, click.value), ('click', destination))

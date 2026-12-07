@@ -144,6 +144,7 @@ class GestureEngine:
         self.cursor_uses_preview = None
         self.cursor_base = None
         self.cursor_clutched = False
+        self.pinch_candidate_cursor = None
         self.scroll_y = None
         self.click_down = False
         self.click_since = None
@@ -157,13 +158,16 @@ class GestureEngine:
             return pose.screen_fingertip
         return pose.fingertip if pose.fingertip is not None else pose.pointer
 
-    def cursor_target(self, pose):
-        """Amplify displacement about the initial on-screen fingertip."""
+    def cursor_raw_target(self, pose):
         x, y = self.cursor_point(pose)
         ox, oy = self.cursor_origin if self.cursor_origin is not None else (x, y)
         bx, by = self.cursor_base if self.cursor_base is not None else (ox, oy)
-        return (clamp(bx + (x - ox) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x, .005, .995),
-                clamp(by + (y - oy) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y, .005, .995))
+        return (bx + (x - ox) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x,
+                by + (y - oy) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y)
+
+    def cursor_target(self, pose):
+        """Amplify displacement about the initial on-screen fingertip."""
+        return tuple(clamp(v, .005, .995) for v in self.cursor_raw_target(pose))
 
     def freeze_cursor(self):
         """Keep the last commanded position while the pointing hand pinches."""
@@ -200,6 +204,7 @@ class GestureEngine:
             self.cursor_uses_preview = None
             self.cursor_base = None
             self.cursor_clutched = False
+            self.pinch_candidate_cursor = None
             self.click_since = None
             self.click_ready = False
         self.progress = 0.0
@@ -325,7 +330,14 @@ class GestureEngine:
                 # fingers, or losing the hand mid-click, cannot create a click.
                 arm_threshold = max(.38, self.low + .20)
                 click_threshold = min(.32, max(.24, self.low + .10))
+                previous_candidate = self.pinch_guard.candidate
                 guard_active = self.pinch_guard.update(pose.ratio, now, arm_threshold, pose.index_extension)
+                if self.pinch_guard.candidate is None:
+                    self.pinch_candidate_cursor = None
+                elif previous_candidate != self.pinch_guard.candidate:
+                    # Remember aim before deformation, but do not stop the
+                    # cursor unless the fingers actually approach contact.
+                    self.pinch_candidate_cursor = self.cursor
                 if guard_active:
                     self.freeze_cursor()
                     if pose.ratio > arm_threshold:
@@ -347,6 +359,8 @@ class GestureEngine:
                     self.progress = clamp((now - self.click_since) / .18)
                     if self.progress >= 1:
                         self.click_down = True
+                        if self.pinch_candidate_cursor is not None:
+                            self.cursor = self.pinch_candidate_cursor
                         return [Action("click", self.cursor)]
                     return []
                 else:
@@ -379,7 +393,13 @@ class GestureEngine:
                     self.cursor_base = None
                     self.cursor = None
                 self.cursor_clutched = False
-                target = self.cursor_target(pose)
+                raw = self.cursor_raw_target(pose)
+                target = tuple(clamp(v, .005, .995) for v in raw)
+                # Discard overshoot at screen edges, so reversing direction
+                # immediately moves inward even at high gain.
+                if raw != target:
+                    base = self.cursor_base if self.cursor_base is not None else self.cursor_origin
+                    self.cursor_base = tuple(b + t - r for b,t,r in zip(base,target,raw))
                 if self.cursor is None:
                     self.cursor = target
                 else:
