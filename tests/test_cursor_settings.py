@@ -198,6 +198,25 @@ class CursorSettingsTests(unittest.TestCase):
         router.update([new], .46)
         self.assertEqual(router.update([new], .67)[0].value, (.8, .4))
 
+    def test_early_pinch_motion_does_not_displace_click_at_high_gain(self):
+        for hand in ('Left', 'Right'):
+            router = HandsFree()
+            router.single.cursor_gain = 5
+            router.single.cursor_smooth = 0
+            def p(x, ratio=.85):
+                return Pose('point', ratio, hand=hand, fingertip=(x, .4))
+            router.update([p(.25)], 0)
+            router.update([p(.25)], .2)
+            destination = router.update([p(.35)], .23)[0].value
+            for time, ratio, x in [(.26,.81,.34),(.29,.7,.32),(.32,.5,.30),(.35,.1,.28)]:
+                self.assertEqual(router.update([p(x, ratio)], time), [])
+            click = router.update([p(.28, .1)], .55)[0]
+            self.assertEqual((click.name, click.value), ('click', destination))
+            for time, ratio, x in [(.58,.45,.29),(.61,.65,.31),(.64,.79,.33)]:
+                self.assertEqual(router.update([p(x, ratio)], time), [])
+            self.assertEqual(router.update([p(.34,.84)], .67)[0].value, destination)
+            self.assertGreater(router.update([p(.35,.84)], .70)[0].value[0], destination[0])
+
     def test_router_reset_preserves_settings(self):
         router = HandsFree()
         router.single.cursor_gain = 3

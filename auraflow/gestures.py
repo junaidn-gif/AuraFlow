@@ -6,6 +6,7 @@ Only this module decides when a gesture becomes a command. It has no OS effects.
 from dataclasses import dataclass
 from collections import deque
 import math
+from .pinch_guard import PinchGuard
 
 CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6),
                (6, 7), (7, 8), (5, 9), (9, 10), (10, 11), (11, 12),
@@ -123,9 +124,11 @@ class GestureEngine:
         self.cursor_smooth = None
         self.value = 50.0
         self.auto_values = {"Audio": 50.0, "Display": 60.0}
+        self.pinch_guard = PinchGuard()
         self.reset()
 
     def reset(self):
+        self.pinch_guard.reset()
         self.kind = None
         self.since = None
         self.last_time = None
@@ -185,6 +188,7 @@ class GestureEngine:
         self.last_time = now
         kind = pose.kind if pose else "missing"
         if kind != self.kind:
+            self.pinch_guard.reset()
             self.kind, self.since = kind, now
             self.history.clear()
             self.scroll_y = None
@@ -318,6 +322,15 @@ class GestureEngine:
                 # fingers, or losing the hand mid-click, cannot create a click.
                 arm_threshold = max(.38, self.low + .20)
                 click_threshold = min(.32, max(.24, self.low + .10))
+                guard_active = self.pinch_guard.update(pose.ratio, now, arm_threshold)
+                if guard_active:
+                    self.freeze_cursor()
+                    if pose.ratio > arm_threshold:
+                        # The index moves before the fingers touch. Suppress
+                        # those early frames and the whole reopening motion.
+                        self.status = "Pinch motion · pointer locked"
+                        self.click_since = None
+                        return []
                 if pose.ratio > arm_threshold:
                     self.click_ready, self.click_down = True, False
                     self.click_since = None
