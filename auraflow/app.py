@@ -1,5 +1,6 @@
 """AuraFlow 2: one hands-free workspace, automatic camera lifecycle."""
 import sys
+import json
 import time
 import math
 from dataclasses import replace
@@ -7,10 +8,12 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QSettings, QStandardPaths, QPointF
 from PySide6.QtGui import QFont, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,
-    QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox,QSlider,QApplication)
+    QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox,QSlider,QApplication,QFileDialog,QMessageBox)
 from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .performance import CAMERA_PROFILES
+from .diagnostics import LiveDiagnostics, system_summary
+from . import __version__
 from .handsfree import HandsFree
 from .gestures import Action, analyze, preview_to_screen
 from .demo import landmarks
@@ -86,7 +89,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.2 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.3 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -95,6 +98,7 @@ class MainWindow(QMainWindow):
         self.identity.threshold=threshold if threshold in (.07,.10,.14) else .10
         self.enrollment_label=None
         self.router=HandsFree(drag_enabled=True)
+        self.diagnostics=LiveDiagnostics()
         self.load_tuning()
         self.camera=None; self.worker=None; self.pointer_worker=None; self.monitor=None
         self.demo=demo; self.closing=False; self.camera_live=False
@@ -129,7 +133,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.2  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.3  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -165,6 +169,8 @@ class MainWindow(QMainWindow):
         levels.box.addWidget(self.volume); levels.box.addWidget(self.brightness_meter); sidebar.addWidget(levels)
         guide=button('View all gestures  ↗',role='subtle'); guide.clicked.connect(self.open_guide)
         sidebar.addWidget(guide)
+        diagnostics=button('Performance report','info'); diagnostics.clicked.connect(self.export_diagnostics)
+        sidebar.addWidget(diagnostics)
         cursor_btn=button('Cursor settings','Pointer'); sidebar.addWidget(cursor_btn)
         self.cursor_panel=self.build_cursor_panel(); sidebar.addWidget(self.cursor_panel)
         self.cursor_panel.hide()
@@ -182,6 +188,26 @@ class MainWindow(QMainWindow):
             self.demo_choice.currentTextChanged.connect(self.reset_demo)
             foot.addWidget(self.demo_choice)
         outer.addLayout(foot)
+
+    def export_diagnostics(self):
+        report={'version':__version__,'system':system_summary(),
+                'camera_mode':self.settings.value('performance','Auto',str),
+                'demo':self.demo,'hand_verification_enabled':self.verification_enabled,
+                'metrics':self.diagnostics.summary()}
+        # Pause only after taking the snapshot, so the report describes use.
+        was_paused=self.router.paused
+        self.pause()
+        try:
+            path,_=QFileDialog.getSaveFileName(self,'Save local performance report',
+                        'AuraFlow-performance.json','JSON (*.json)')
+            if path:
+                try:
+                    Path(path).write_text(json.dumps(report,indent=2),encoding='utf-8')
+                    QMessageBox.information(self,'Performance report','Saved local report. No video or hand coordinates included.')
+                except OSError as exc:
+                    QMessageBox.warning(self,'Performance report',str(exc))
+        finally:
+            self.router.paused=was_paused
 
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
@@ -399,6 +425,7 @@ class MainWindow(QMainWindow):
                     self.last_frame=stamp; self.vision.image=image; self.vision.hands=groups
                     repaint = True
                     cw,ch=self.camera.capture_size; iw,ih=self.camera.processing_size
+                    self.diagnostics.frame(stamp,now,fps,(cw,ch),(iw,ih),sum(p is not None for p in poses))
                     self.telemetry.setText(f'{fps:.0f} FPS · {cw}×{ch} · track {iw}×{ih}')
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
@@ -445,6 +472,7 @@ class MainWindow(QMainWindow):
             return
         if self.settings_open: return
         if not self.demo and self.verification_enabled and not self.identity.verify(poses,now):
+            self.diagnostics.block()
             self.router.reset()
             self.invalidate_controls()
             self.action_until=0
@@ -455,7 +483,11 @@ class MainWindow(QMainWindow):
             return
         poses=[p for p in poses if p]
         self.hands.setText('   ·   '.join(p.hand+' hand' for p in poses) or 'No hands in view')
-        for action in self.router.update([self.preview_pose(p) for p in poses],now):
+        actions=self.router.update([self.preview_pose(p) for p in poses],now)
+        if not self.demo:
+            if self.router.paused: self.diagnostics.block(paused=True)
+            self.diagnostics.actions(actions)
+        for action in actions:
             if action.name=='toggle_pause':
                 self.invalidate_controls()
             elif self.demo:

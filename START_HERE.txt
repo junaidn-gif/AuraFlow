@@ -1,4 +1,4 @@
-AURAFLOW 2.9.2 — ONE HANDS-FREE WORKSPACE
+AURAFLOW 2.9.3 — ONE HANDS-FREE WORKSPACE
 
 1. Close the old app and extract this ZIP into a new folder.
 2. Use 64-bit Python 3.11 or 3.12 (3.13 remains unsupported by pinned dependencies).
@@ -55,3 +55,5 @@ Pinch and hold to press the mouse button, move your palm to drag sliders, and op
 CAMERA PERFORMANCE: Settings > Camera performance. Auto requests 720p/60 FPS and adapts inference size to measured processing time. Low and Balanced request 640x480/30 FPS. High requests 720p/60 FPS without adaptive downscaling. Actual FPS depends on camera and computer.
 
 Full HD (1080p) requests 1920x1080 at 60 FPS and adapts tracking resolution independently. If capture fails, it tries 1080p/30, 720p/60, 480p/30 and driver defaults. A camera may accept a request but supply a different mode; check the live telemetry.
+
+Performance report: export recent frame timing and command counts from the dashboard after testing. See VERIFICATION.md. Portable build: keep the entire extracted AuraFlow folder together; open AuraFlow.exe.

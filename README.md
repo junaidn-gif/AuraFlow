@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.9.2** · Python · OpenCV · MediaPipe · Qt
+**Version 2.9.3** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.9.2**.
+4. Confirm the application title says **AuraFlow 2.9.3**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -170,7 +170,7 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.9.2** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.9.3** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
 ### Cursor settings (2.8.8)
@@ -198,3 +198,6 @@ Camera initialization probes the requested profile, then falls back to 640×480/
 
 ### Full HD camera mode (2.9.2)
 Settings → Camera performance → Full HD (1080p) requests 1920×1080 at 60 FPS. If the camera cannot deliver a readable frame, the capture probe tries 1080p/30, 720p/60, 480p/30, then driver defaults. The preview uses the actual captured video; the inference long edge adapts between 480 and 1920 pixels based on measured cost, independently of the capture resolution. The driver may silently negotiate different settings; the dashboard shows actual capture dimensions and processed FPS. Auto remains the portable default. Actual 1080p/60 performance requires a capable camera, driver, connection and host.
+
+### Deployment readiness (2.9.3)
+The dashboard's Performance report exports a bounded recent live-session JSON snapshot: actual processed FPS, frame gaps, capture-read-to-GUI timing, negotiated resolutions, tracking/verification interruptions and command counts. No video, landmarks, cursor coordinates or enrollment profiles are exported. Metrics exclude camera exposure, driver buffering and actual OS/display latency. Use VERIFICATION.md to record real click/drag accuracy and compare systems. The Windows x64 portable workflow builds an onedir executable, runs offline model/Qt/adapter startup checks, and uploads the folder only if smoke testing succeeds. Extract the entire folder; no separately installed Python is required by design. This is not a universal OS/CPU build, a signed installer, or proof of live camera compatibility.

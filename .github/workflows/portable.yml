@@ -1,0 +1,44 @@
+name: Portable Windows build
+on:
+  push:
+    branches: [feature/adjustable-cursor]
+    paths: ['auraflow/**','main.py','build_portable.py','requirements.txt','models/**','.github/workflows/portable.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r requirements.txt pyinstaller==6.13.0
+      - run: python build_portable.py
+      - name: Offline frozen startup smoke test
+        shell: pwsh
+        run: |
+          $report = Join-Path $pwd "portable-smoke.json"
+          $exe = Join-Path $pwd "dist\AuraFlow\AuraFlow.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--self-test-report", "`"$report`"") -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "Packaged startup timed out" }
+          if (-not (Test-Path $report)) { throw "No smoke-test report" }
+          Get-Content $report
+          if ($p.ExitCode -ne 0 -or -not (Get-Content $report -Raw | ConvertFrom-Json).ok) { throw "Packaged startup failed" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portable-smoke-report
+          path: portable-smoke.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuraFlow-Windows-x64-portable
+          path: dist/AuraFlow/
+          if-no-files-found: error
+          retention-days: 30
