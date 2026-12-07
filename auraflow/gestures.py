@@ -48,6 +48,7 @@ class Pose:
     fingertip: tuple | None = None
     screen_fingertip: tuple | None = None  # Actual preview position, normalized to primary display.
     index_extension: float | None = None
+    screen_palm: tuple | None = None
 
 
 @dataclass(frozen=True)

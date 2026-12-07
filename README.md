@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.8.5** · Python · OpenCV · MediaPipe · Qt
+**Version 2.8.6** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.8.5**.
+4. Confirm the application title says **AuraFlow 2.8.6**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -170,7 +170,7 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.8.5** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.8.6** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
 ### Cursor settings (2.8.5)
@@ -178,3 +178,6 @@ Potential future improvements (not claims about existing functionality):
 Open **Cursor settings** in the dashboard sidebar. Either hand can control the cursor, one at a time. On every confirmed pointing activation with a visible camera preview on the primary screen, the Windows cursor starts directly over the displayed index fingertip at zero offsets, regardless of gain (except for a small screen-edge safety margin). The mapping uses the actual image rectangle, including letterboxing, window position and display scaling. Higher gain amplifies subsequent movement from that initial preview location; 1× tracks preview movement, with smoothing. The mini camera is supported. If the preview is hidden or outside the primary screen, camera-to-primary-screen mapping is used as a fallback. Lower your finger and point again to establish a new origin; switching hands or losing tracking also resets the origin. The normal webcam maps camera coordinates to the primary display, not the physical intersection of a finger-pointing ray with the monitor. Horizontal and vertical gains multiply the overall gain; offsets are percentages of screen width or height. Low gains may limit reachable screen edges. Smoothing is a separate time constant; 0 ms disables it. Changes apply immediately and are saved locally. Reset restores 1× gain, zero offsets and 100 ms smoothing. Pinching freezes the cursor at the last commanded position, clicks there, and resumes movement from that position after reopening the pinch without snapping back to the fingertip; two-hand controls retain priority; zoom and other gesture references are unchanged. Use Ctrl+Alt+P to pause if needed while adjusting with a physical mouse. No ZED camera support is introduced in this update.
 
 Pinch stabilization (2.8.5): a strong closing trend or corroborating index curl locks motion early; minor fluctuations do not. Confirmed clicks preserve the frozen position and release without snapping back. Cursor smoothing adapts to movement size before gain; zero smoothing remains exact. Coordinate-space changes preserve the current pointer. Webcam accuracy requires live validation.
+
+### Pinch and drag (2.8.6)
+Point at a slider thumb, pinch until the hold is confirmed (~180 ms), keep the pinch closed and move the whole hand. Open the pinch to release. A stationary pinch acts as a normal click on release. Palm displacement drives dragging to avoid fingertip deformation; sensitivity and smoothing are held constant for each drag. Pause, lost tracking, switching hands, two-hand gestures and shutdown release the held mouse button. Windows system-wide drag support is enabled in the dashboard; the camera-independent router defaults to legacy click behavior unless drag_enabled=True is supplied. Physical webcam and real Windows slider interactions require live verification.

@@ -83,6 +83,11 @@ class WindowsInput:
         down.mi.dwFlags, up.mi.dwFlags = 2, 4
         self._send([down, up])
 
+    def mouse_button(self, pressed):
+        event = self.Input()
+        event.mi.dwFlags = 2 if pressed else 4
+        self._send([event])
+
     def scroll(self, direction):
         event = self.Input()
         event.mi.dwFlags = 0x0800
@@ -130,6 +135,12 @@ class SystemController:
         self.input = WindowsInput()
         self.audio = None
         self.brightness_module = None
+        self.drag_held = False
+
+    def release_drag(self):
+        if self.drag_held:
+            self.input.mouse_button(False)
+            self.drag_held = False
 
     def _audio(self):
         if self.audio is None:
@@ -170,6 +181,20 @@ class SystemController:
             self.input.chord(*chords[name])
         elif name == "move":
             self.input.move(value)
+        elif name == "drag_down":
+            if not self.drag_held:
+                self.input.move(value)
+                self.input.mouse_button(True)
+                self.drag_held = True
+        elif name == "drag_move":
+            if self.drag_held:
+                self.input.move(value)
+        elif name == "drag_up":
+            try:
+                if self.drag_held and value is not None:
+                    self.input.move(value)
+            finally:
+                self.release_drag()
         elif name == "click":
             # A queued/coalesced move must not change the intended click target.
             if value is not None:

@@ -48,7 +48,7 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · pinch → click','Use either index fingertip, one hand at a time. With a visible preview, the cursor starts on the fingertip. It freezes while pinching.'),
+GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. With a visible preview, the cursor starts on the fingertip. Pinch to press, move while pinched to drag, open to release.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -85,7 +85,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.8.5 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.8.6 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -93,7 +93,7 @@ class MainWindow(QMainWindow):
         threshold=self.settings.value('hand_threshold',.10,float)
         self.identity.threshold=threshold if threshold in (.07,.10,.14) else .10
         self.enrollment_label=None
-        self.router=HandsFree()
+        self.router=HandsFree(drag_enabled=True)
         self.load_tuning()
         self.camera=None; self.worker=None; self.monitor=None
         self.demo=demo; self.closing=False; self.camera_live=False
@@ -120,7 +120,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.5  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.6  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -209,7 +209,8 @@ class MainWindow(QMainWindow):
         # A click on a slider can change settings during the pinch itself.
         # Preserve the cursor session; rebase movement without snapping back.
         self.router.single.freeze_cursor()
-        if self.worker: self.current_epoch=self.worker.invalidate()
+        # Invalidate would cancel an in-progress drag on this very slider.
+        if self.worker and self.router.drag is None: self.current_epoch=self.worker.invalidate()
         self.settings.sync()
 
     def reset_cursor_settings(self):
@@ -386,6 +387,8 @@ class MainWindow(QMainWindow):
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
                     else:
                         self.ready_at=None; self.process(poses,now)
+            if self.router.drag is not None and now-self.last_frame>.35:
+                self.pause(); self.feedback.setText('Drag released · tracking interrupted')
             if now-self.last_frame>1.5 and not self.router.paused:
                 self.pause(); self.feedback.setText('Tracking interrupted. Left thumbs-up to resume after tracking returns.')
         self.vision.update()
@@ -407,7 +410,10 @@ class MainWindow(QMainWindow):
         xy = preview_to_screen(pose.fingertip,
                                (origin.x(), origin.y(), rect.width(), rect.height()),
                                (geo.x(), geo.y(), geo.width(), geo.height()))
-        return replace(pose, screen_fingertip=xy)
+        palm = preview_to_screen(pose.palm,
+                                 (origin.x(), origin.y(), rect.width(), rect.height()),
+                                 (geo.x(), geo.y(), geo.width(), geo.height()))
+        return replace(pose, screen_fingertip=xy, screen_palm=palm)
 
     def process(self,poses,now):
         if self.identity.pending and not self.demo:
@@ -472,7 +478,7 @@ class MainWindow(QMainWindow):
         if self.worker and epoch != self.worker.epoch: return
         self.error_message=message; self.error_until=time.monotonic()+4
         self.feedback.setText(message)
-        if name in ('move','click','startup'): self.pause()
+        if name in ('move','click','drag_down','drag_move','drag_up','startup'): self.pause()
 
     def load_tuning(self):
         self.router.single.low=max(0,self.settings.value('low',.18,float))

@@ -123,13 +123,20 @@ class ControlWorker(QThread):
         with self.condition:
             self.epoch += 1
             self.queue.clear()
+            self.queue.append((Action('drag_up'), 0, self.epoch))
+            self.condition.notify()
         return self.epoch
 
     def submit(self, action, display=0):
         with self.condition:
-            if action.name in ("volume", "brightness", "move", "read_audio", "read_display"):
+            if action.name in ("volume", "brightness", "read_audio", "read_display"):
                 self.queue = deque(item for item in self.queue if item[0].name != action.name)
-            if len(self.queue) < 12:
+            elif action.name in ("move", "drag_move"):
+                # Only coalesce within the current mouse-event sequence.
+                # Never move a queued drag across its down/up boundary.
+                if self.queue and self.queue[-1][0].name == action.name:
+                    self.queue.pop()
+            if len(self.queue) < 12 or action.name in ("drag_down", "drag_up"):
                 self.queue.append((action, display, self.epoch))
             self.condition.notify()
 
@@ -141,6 +148,7 @@ class ControlWorker(QThread):
 
     def run(self):
         com = None
+        controller = None
         try:
             import comtypes
             com = comtypes
@@ -159,9 +167,18 @@ class ControlWorker(QThread):
                     data = controller.perform(action, display)
                     self.result.emit(action.name, data, epoch)
                 except Exception as exc:
+                    try:
+                        controller.release_drag()
+                    except Exception:
+                        pass
                     self.error.emit(action.name, str(exc), epoch)
         except Exception as exc:
             self.error.emit("startup", str(exc), self.epoch)
         finally:
+            if controller is not None:
+                try:
+                    controller.release_drag()
+                except Exception as exc:
+                    self.error.emit('drag_up', str(exc), self.epoch)
             if com is not None:
                 com.CoUninitialize()

@@ -1,7 +1,8 @@
 """Single hands-free router. Two-hand actions always suppress single-hand actions."""
 import math
 from collections import deque
-from .gestures import GestureEngine, Action
+from .gestures import GestureEngine, Action, clamp
+from .cursor_filter import smooth_cursor
 
 
 def hand_label(raw, swap=False):
@@ -9,13 +10,15 @@ def hand_label(raw, swap=False):
 
 
 class HandsFree:
-    def __init__(self):
+    def __init__(self, drag_enabled=False):
+        self.drag_enabled = drag_enabled
         self.single = GestureEngine('Auto')
         self.paused = False
         self.reset()
 
     def reset(self):
         self.single.reset()
+        self.drag = None
         self.signature = None
         self.point_flicker_since = None
         self.since = 0
@@ -37,6 +40,68 @@ class HandsFree:
 
     def update(self, poses, now):
         poses = [p for p in poses if p is not None]
+        if self.drag is not None:
+            d = self.drag
+            valid = (not self.paused and self.last is not None and
+                     0 <= now-self.last <= .35 and len(poses) == 1 and
+                     poses[0].hand == d['hand'] and poses[0].kind == 'point')
+            if not valid:
+                # Loss, hand switch, other gesture or pause cancels the hold.
+                # Suppress other commands until the next frame.
+                self.reset()
+                return [Action('drag_up')]
+            p = poses[0]
+            dt = clamp(now-self.last, .001, .1)
+            self.last = self.single.last_time = now
+            release_at = max(.38, min(.32, max(.24, self.single.low+.10))+.07)
+            if p.ratio >= release_at:
+                self.drag = None
+                self.single.freeze_cursor()
+                self.status = 'Released · point to move'
+                self.progress = 0
+                return [Action('drag_up', self.single.cursor)]
+            # Use the palm, not the curling fingertips. Snapshot gain for this
+            # hold so dragging AuraFlow's own sensitivity slider is stable.
+            use_preview = p.screen_palm is not None
+            xy = p.screen_palm if use_preview else p.palm
+            if use_preview != d['preview']:
+                d.update(origin=xy, base=self.single.cursor, preview=use_preview)
+                return []
+            dx, dy = xy[0]-d['origin'][0], xy[1]-d['origin'][1]
+            # Small palm tremor must not turn an ordinary click into a drag.
+            if not d['moving']:
+                if math.hypot(dx,dy) < .004:
+                    self.status = 'Pinch held · move hand to drag'
+                    return []
+                d['moving'] = True
+            gx, gy = d['gain']
+            target = (clamp(d['base'][0]+dx*gx,.005,.995),
+                      clamp(d['base'][1]+dy*gy,.005,.995))
+            self.single.cursor = smooth_cursor(self.single.cursor,target,gx,gy,dt,d['smooth'])
+            self.status = 'Dragging · open pinch to release'
+            self.progress = 1
+            return [Action('drag_move', self.single.cursor)]
+
+        actions = self._update(poses, now)
+        if self.drag_enabled and len(poses) == 1:
+            for i, action in enumerate(actions):
+                if action.name == 'click' and action.value is not None:
+                    p = poses[0]
+                    use_preview = p.screen_palm is not None
+                    self.drag = dict(hand=p.hand, preview=use_preview,
+                        origin=p.screen_palm if use_preview else p.palm,
+                        base=action.value, moving=False,
+                        gain=(self.single.cursor_gain*self.single.cursor_gain_x,
+                              self.single.cursor_gain*self.single.cursor_gain_y),
+                        smooth=self.single.smooth if self.single.cursor_smooth is None else self.single.cursor_smooth)
+                    actions[i] = Action('drag_down', action.value)
+                    self.status = 'Pinch held · move hand to drag'
+                elif action.name == 'click':
+                    # Never press without a confirmed pointer destination.
+                    actions[i] = None
+        return [action for action in actions if action is not None]
+
+    def _update(self, poses, now):
         signature = tuple(sorted((p.hand, p.kind) for p in poses))
         if self.last is not None and now-self.last > .35:
             pending = (self.tab_blocked, self.app_blocked, self.release, self.reset_fist_held)
