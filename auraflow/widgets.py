@@ -101,6 +101,16 @@ class VisionView(QWidget):
         self.hand = ""
         self.setMinimumSize(380, 300)
 
+    def image_rect(self, image=None):
+        """Exactly the same aspect-preserving rectangle used for painting."""
+        image = self.image if image is None else image
+        if image is not None and not self.demo:
+            size = image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
+            return QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2,
+                          size.width(), size.height())
+        factor = min(self.width() / 640, (self.height() - 30) / 480)
+        return QRectF((self.width() - 640 * factor) / 2, 0, 640 * factor, 480 * factor)
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -112,19 +122,14 @@ class VisionView(QWidget):
         gradient.setColorAt(0, QColor("#102337"))
         gradient.setColorAt(1, QColor("#08121f"))
         p.fillRect(self.rect(), gradient)
-        view = QRectF(0, 0, self.width(), self.height())
+        view = self.image_rect()
         if self.image is not None and not self.demo:
-            size = self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio)
-            view = QRectF((self.width() - size.width()) / 2, (self.height() - size.height()) / 2, size.width(), size.height())
             p.drawImage(view, self.image)
         else:
             p.setPen(QPen(QColor("#1c344b"), 1))
             for x in range(0, self.width(), 28):
                 for y in range(0, self.height(), 28):
                     p.drawPoint(x, y)
-            # Synthetic landmark illustrations preserve the camera's 4:3 geometry.
-            factor = min(self.width() / 640, (self.height() - 30) / 480)
-            view = QRectF((self.width() - 640 * factor) / 2, 0, 640 * factor, 480 * factor)
         for points in (self.hands or [self.points]):
             pts = [QPointF(view.x() + x * view.width(), view.y() + y * view.height()) for x, y in points]
             if pts:

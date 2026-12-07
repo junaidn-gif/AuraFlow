@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.8.1** · Python · OpenCV · MediaPipe · Qt
+**Version 2.8.2** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.8.1**.
+4. Confirm the application title says **AuraFlow 2.8.2**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -170,9 +170,9 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.8.1** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.8.2** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
-### Cursor settings (2.8.1)
+### Cursor settings (2.8.2)
 
-Open **Cursor settings** in the dashboard sidebar. Either hand can control the cursor, one at a time. On every confirmed pointing activation, the cursor starts at the mapped index fingertip, regardless of gain (with any configured calibration offset and a small safety margin at the edges). Higher gain amplifies subsequent movement about that initial fingertip position. Lower your finger and point again to establish a new origin; switching hands or losing tracking also resets the origin. The normal webcam maps camera coordinates to the primary display, not the physical intersection of a finger-pointing ray with the monitor. Horizontal and vertical gains multiply the overall gain; offsets are percentages of screen width or height. Low gains may limit reachable screen edges. Smoothing is a separate time constant; 0 ms disables it. Changes apply immediately and are saved locally. Reset restores 1× gain, zero offsets and 100 ms smoothing. Pinching still freezes the cursor before clicking; two-hand controls retain priority; zoom and other gesture references are unchanged. Use Ctrl+Alt+P to pause if needed while adjusting with a physical mouse. No ZED camera support is introduced in this update.
+Open **Cursor settings** in the dashboard sidebar. Either hand can control the cursor, one at a time. On every confirmed pointing activation with a visible camera preview on the primary screen, the Windows cursor starts directly over the displayed index fingertip at zero offsets, regardless of gain (except for a small screen-edge safety margin). The mapping uses the actual image rectangle, including letterboxing, window position and display scaling. Higher gain amplifies subsequent movement from that initial preview location; 1× tracks preview movement, with smoothing. The mini camera is supported. If the preview is hidden or outside the primary screen, camera-to-primary-screen mapping is used as a fallback. Lower your finger and point again to establish a new origin; switching hands or losing tracking also resets the origin. The normal webcam maps camera coordinates to the primary display, not the physical intersection of a finger-pointing ray with the monitor. Horizontal and vertical gains multiply the overall gain; offsets are percentages of screen width or height. Low gains may limit reachable screen edges. Smoothing is a separate time constant; 0 ms disables it. Changes apply immediately and are saved locally. Reset restores 1× gain, zero offsets and 100 ms smoothing. Pinching still freezes the cursor before clicking; two-hand controls retain priority; zoom and other gesture references are unchanged. Use Ctrl+Alt+P to pause if needed while adjusting with a physical mouse. No ZED camera support is introduced in this update.

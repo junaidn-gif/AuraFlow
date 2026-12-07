@@ -1,6 +1,6 @@
 """Absolute index-tip mapping, calibration and gesture isolation."""
 import unittest
-from auraflow.gestures import GestureEngine, Pose, analyze
+from auraflow.gestures import GestureEngine, Pose, analyze, preview_to_screen
 from auraflow.demo import landmarks
 from auraflow.handsfree import HandsFree
 
@@ -96,6 +96,38 @@ class CursorSettingsTests(unittest.TestCase):
         poses = [Pose('point', .7, hand='Left'), Pose('point', .7, hand='Right')]
         for i in range(30):
             self.assertEqual(router.update(poses, i/30), [])
+
+    def test_preview_projection_uses_image_rectangle_not_whole_window(self):
+        # A letterboxed preview at desktop (240, 160), size 640 x 480.
+        x, y = preview_to_screen((.25, .5), (240, 160, 640, 480), (0, 0, 1921, 1081))
+        self.assertAlmostEqual(x, 400 / 1920)
+        self.assertAlmostEqual(y, 400 / 1080)
+
+    def test_preview_origin_overrides_camera_coordinates_at_any_gain(self):
+        for gain in (.5, 1, 5):
+            engine = GestureEngine('Pointer')
+            engine.cursor_gain = gain
+            engine.update(Pose('point', .7, fingertip=(.3, .7), screen_fingertip=(.6, .4)), 0)
+            pose = Pose('point', .7, fingertip=(.32, .72), screen_fingertip=(.61, .42))
+            self.assertEqual(engine.update(pose, .2)[0].value, (.61, .42))
+
+    def test_preview_displacement_uses_sensitivity_after_activation(self):
+        engine = GestureEngine('Pointer')
+        engine.cursor_gain = 3
+        engine.cursor_smooth = 0
+        pose = Pose('point', .7, fingertip=(.3, .3), screen_fingertip=(.4, .5))
+        engine.update(pose, 0)
+        self.assertEqual(engine.update(pose, .2)[0].value, (.4, .5))
+        moved = Pose('point', .7, fingertip=(.4, .4), screen_fingertip=(.45, .54))
+        x, y = engine.update(moved, .23)[0].value
+        self.assertAlmostEqual(x, .55)
+        self.assertAlmostEqual(y, .62)
+        # Hiding the preview must not reuse a preview-space origin.
+        camera_only = Pose('point', .7, fingertip=(.2, .3))
+        self.assertEqual(engine.update(camera_only, .26)[0].value, (.2, .3))
+
+    def test_projection_outside_primary_screen_is_unavailable(self):
+        self.assertIsNone(preview_to_screen((.5, .5), (2200, 0, 640, 480), (0, 0, 1920, 1080)))
 
     def test_router_reset_preserves_settings(self):
         router = HandsFree()

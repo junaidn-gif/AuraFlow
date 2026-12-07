@@ -18,6 +18,23 @@ def clamp(value, lower=0.0, upper=1.0):
     return max(lower, min(upper, value))
 
 
+def preview_to_screen(point, rect, screen):
+    """Project a normalized camera point into the displayed image rectangle.
+
+    Rectangles are (global x, global y, width, height) in the same logical
+    coordinate system. Normalizing removes Windows display scaling.
+    Return None outside the primary display; the caller can use camera mapping.
+    """
+    x, y, width, height = rect
+    sx, sy, sw, sh = screen
+    if width <= 0 or height <= 0 or sw <= 1 or sh <= 1:
+        return None
+    px, py = x + point[0] * width, y + point[1] * height
+    if not (sx <= px <= sx + sw - 1 and sy <= py <= sy + sh - 1):
+        return None
+    return ((px - sx) / (sw - 1), (py - sy) / (sh - 1))
+
+
 @dataclass(frozen=True)
 class Pose:
     kind: str
@@ -27,6 +44,7 @@ class Pose:
     hand: str = ""
     geometry: tuple = ()
     fingertip: tuple | None = None
+    screen_fingertip: tuple | None = None  # Actual preview position, normalized to primary display.
 
 
 @dataclass(frozen=True)
@@ -117,6 +135,7 @@ class GestureEngine:
         self.history = deque()
         self.cursor = None
         self.cursor_origin = None
+        self.cursor_uses_preview = None
         self.scroll_y = None
         self.click_down = False
         self.click_since = None
@@ -124,9 +143,15 @@ class GestureEngine:
         self.progress = 0.0
         self.status = "Waiting for your hand"
 
+    @staticmethod
+    def cursor_point(pose):
+        if pose.screen_fingertip is not None:
+            return pose.screen_fingertip
+        return pose.fingertip if pose.fingertip is not None else pose.pointer
+
     def cursor_target(self, pose):
-        """Map the tip on activation, then amplify movement about that tip."""
-        x, y = pose.fingertip if pose.fingertip is not None else pose.pointer
+        """Amplify displacement about the initial on-screen fingertip."""
+        x, y = self.cursor_point(pose)
         ox, oy = self.cursor_origin if self.cursor_origin is not None else (x, y)
         return (clamp(ox + (x - ox) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x, .005, .995),
                 clamp(oy + (y - oy) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y, .005, .995))
@@ -157,6 +182,7 @@ class GestureEngine:
             self.scroll_y = None
             self.cursor = None
             self.cursor_origin = None
+            self.cursor_uses_preview = None
             self.click_since = None
             self.click_ready = False
         self.progress = 0.0
@@ -308,8 +334,10 @@ class GestureEngine:
                 # screen center or at a previous gesture position.
                 if now - self.since < .18:
                     return []
-                if self.cursor_origin is None:
-                    self.cursor_origin = pose.fingertip if pose.fingertip is not None else pose.pointer
+                using_preview = pose.screen_fingertip is not None
+                if self.cursor_origin is None or using_preview != self.cursor_uses_preview:
+                    self.cursor_origin = self.cursor_point(pose)
+                    self.cursor_uses_preview = using_preview
                     self.cursor = None
                 target = self.cursor_target(pose)
                 if self.cursor is None:

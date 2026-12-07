@@ -2,15 +2,16 @@
 import sys
 import time
 import math
+from dataclasses import replace
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QSettings, QStandardPaths
+from PySide6.QtCore import Qt, QTimer, QSettings, QStandardPaths, QPointF
 from PySide6.QtGui import QFont, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,
-    QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox,QSlider)
+    QDialog,QFormLayout,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QScrollArea,QComboBox,QSlider,QApplication)
 from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .handsfree import HandsFree
-from .gestures import Action, analyze
+from .gestures import Action, analyze, preview_to_screen
 from .demo import landmarks
 from .identity import HandIdentity
 
@@ -47,7 +48,7 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · pinch → click','Use either index fingertip, one hand at a time. Cursor starts at the mapped fingertip and freezes while pinching.'),
+GUIDE=[('01 / PRECISION','Point → move · pinch → click','Use either index fingertip, one hand at a time. With a visible preview, the cursor starts on the fingertip. It freezes while pinching.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -84,7 +85,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.8.1 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.8.2 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -119,7 +120,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.1  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.8.2  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -176,7 +177,7 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('Live changes · saved automatically. Pause gestures if using a physical mouse to adjust.','muted',True))
+        card.box.addWidget(label('Start at your fingertip in the visible camera preview. At 1× and zero offsets, movement matches the preview (subject to smoothing). Higher gains extend reach. Changes save automatically.','muted',True))
         self.cursor_sliders={}; self.cursor_readouts={}
         for key,title,minimum,maximum,scale,default in CURSOR_CONTROLS:
             row=QHBoxLayout(); row.addWidget(label(title)); row.addStretch()
@@ -390,6 +391,24 @@ class MainWindow(QMainWindow):
         self.vision.update()
         self.sync_mini()
 
+    def preview_pose(self, pose):
+        """Translate the drawn fingertip to actual desktop coordinates."""
+        if pose.kind != 'point' or pose.fingertip is None:
+            return pose
+        view = self.mini.vision if self.mini is not None and self.mini.isVisible() else self.vision
+        if not view.isVisible() or view.window().isMinimized():
+            return pose
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return pose
+        rect = view.image_rect(self.vision.image)
+        origin = view.mapToGlobal(QPointF(rect.x(), rect.y()))
+        geo = screen.geometry()
+        xy = preview_to_screen(pose.fingertip,
+                               (origin.x(), origin.y(), rect.width(), rect.height()),
+                               (geo.x(), geo.y(), geo.width(), geo.height()))
+        return replace(pose, screen_fingertip=xy)
+
     def process(self,poses,now):
         if self.identity.pending and not self.demo:
             completed=self.identity.enroll(poses,now)
@@ -411,7 +430,7 @@ class MainWindow(QMainWindow):
             return
         poses=[p for p in poses if p]
         self.hands.setText('   ·   '.join(p.hand+' hand' for p in poses) or 'No hands in view')
-        for action in self.router.update(poses,now):
+        for action in self.router.update([self.preview_pose(p) for p in poses],now):
             if action.name=='toggle_pause':
                 if self.worker: self.current_epoch=self.worker.invalidate()
             elif self.demo:
