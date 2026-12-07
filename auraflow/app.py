@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGrid
 from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .performance import CAMERA_PROFILES
+from .gpu import adapters, choices
 from .diagnostics import LiveDiagnostics, system_summary
 from . import __version__
 from .handsfree import HandsFree
@@ -89,7 +90,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.9.4 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.9.5 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -133,7 +134,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.4  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.9.5  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -192,6 +193,9 @@ class MainWindow(QMainWindow):
     def export_diagnostics(self):
         report={'version':__version__,'system':system_summary(),
                 'camera_mode':self.settings.value('performance','Auto',str),
+                'requested_accelerator':self.settings.value('accelerator','auto',str),
+                'active_backend':getattr(self,'active_backend',None),
+                'backend_note':getattr(self.camera,'backend_note','') if self.camera else '',
                 'demo':self.demo,'hand_verification_enabled':self.verification_enabled,
                 'metrics':self.diagnostics.summary()}
         # Pause only after taking the snapshot, so the report describes use.
@@ -347,7 +351,8 @@ class MainWindow(QMainWindow):
         if self.closing or self.camera is not None or self.demo: return
         self.last_error=''; self.state.setText('CONNECTING'); self.feedback.setText('Opening camera…')
         self.diagnostics=LiveDiagnostics()
-        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str))
+        self.active_backend=None
+        self.camera=CameraWorker(self.settings.value('camera',0,int),self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),self.settings.value('performance','Auto',str),self.settings.value('accelerator','auto',str))
         self.camera.ready.connect(self.camera_ready); self.camera.error.connect(self.camera_error)
         self.camera.finished.connect(self.camera_finished); self.camera.start()
 
@@ -430,7 +435,13 @@ class MainWindow(QMainWindow):
                     iw,ih=meta.get('processing_size',self.camera.processing_size)
                     self.diagnostics.frame(stamp,now,fps,(cw,ch),(iw,ih),sum(p is not None for p in poses),meta)
                     capture_fps=meta.get('capture_fps',0)
+                    backend=meta.get('backend','CPU (MediaPipe)')
+                    if self.active_backend is not None and backend!=self.active_backend:
+                        self.router.reset(); self.identity.tracks.clear(); self.invalidate_controls()
+                        self.ready_at=now+.5
+                    self.active_backend=backend
                     self.telemetry.setText(f'Cam {capture_fps:.0f} · Track {fps:.0f} FPS · {cw}×{ch} · {iw}×{ih}')
+                    self.telemetry.setToolTip(backend+'\n'+meta.get('backend_note',''))
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
                     else:
@@ -560,6 +571,11 @@ class MainWindow(QMainWindow):
         performance=QComboBox(); performance.addItems(list(CAMERA_PROFILES))
         selected=self.settings.value('performance','Auto',str)
         performance.setCurrentText(selected if selected in CAMERA_PROFILES else 'Auto')
+        accelerator=QComboBox()
+        for name,key in choices(adapters()): accelerator.addItem(name,key)
+        selected_gpu=self.settings.value('accelerator','auto',str)
+        index=accelerator.findData(selected_gpu)
+        accelerator.setCurrentIndex(max(0,index))
         mirror=QCheckBox('Mirror preview'); mirror.setChecked(self.settings.value('mirror',True,bool))
         swap=QCheckBox('Swap anatomical left / right labels'); swap.setChecked(self.settings.value('swap_hands',False,bool))
         verify=QCheckBox('Use enrolled-hand geometry filter'); verify.setChecked(self.verification_enabled)
@@ -570,6 +586,8 @@ class MainWindow(QMainWindow):
         smooth=QDoubleSpinBox(); smooth.setRange(.03,.3); smooth.setSingleStep(.01); smooth.setValue(self.router.single.smooth)
         form.addRow('Closed pinch ratio',low); form.addRow('Open pinch ratio',high); form.addRow('Level smoothing',smooth)
         form.addRow('Camera',camera); form.addRow('Camera performance',performance)
+        form.addRow('Processing device',accelerator)
+        form.addRow(label('GPU is experimental. Run Enable_GPU.bat first. For Auto, show a hand during startup. Hover over FPS for the active backend.','muted',True))
         form.addRow('Display',display); form.addRow(mirror); form.addRow(swap)
         form.addRow(verify); form.addRow('Hand matching',sensitivity)
         form.addRow(label('Enroll both hands using My hands. Stricter matching may reject your own gestures. Tolerant matching may accept more other hands.','muted',True))
@@ -582,6 +600,7 @@ class MainWindow(QMainWindow):
             self.identity.threshold=(.07,.10,.14)[sensitivity.currentIndex()]
             self.settings.setValue('verify_hands',self.verification_enabled)
             self.settings.setValue('performance',performance.currentText())
+            self.settings.setValue('accelerator',accelerator.currentData())
             self.settings.setValue('hand_threshold',self.identity.threshold)
             self.identity.tracks.clear()
             for key,value in [('camera',camera.value()),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)

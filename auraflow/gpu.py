@@ -1,0 +1,170 @@
+"""Optional DirectML hand inference. No mandatory GPU dependency."""
+from dataclasses import dataclass
+from pathlib import Path
+import hashlib
+import sys
+import time
+import statistics
+
+MODELS = {
+    'palm_detection_full_Nx3x192x192.onnx':'42cbac27cd02625c823a3cefe833f60f945f89163ec2bf681f598c6ea26ffe41',
+    'hand_landmark_full_Nx3x224x224.onnx':'0965b9c5babdddd961d406aa7af4868321e9ea0e1c30f1832d5f3be21f79023c',
+}
+BASE_URL='https://github.com/yakhyo/mediapipe-hand-landmark-onnx/releases/download/weights/'
+MODEL_ROOT=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent.parent))/'models'/'gpu'
+
+
+@dataclass(frozen=True)
+class Adapter:
+    index:int
+    name:str
+    dedicated_bytes:int
+
+
+def adapters():
+    """DXGI adapter indices match the DirectML provider's device_id."""
+    if sys.platform!='win32':
+        return []
+    import ctypes as c
+    from ctypes import wintypes as wt
+    import uuid
+    class Desc(c.Structure):
+        _fields_=[('Description',c.c_wchar*128),('VendorId',wt.UINT),
+            ('DeviceId',wt.UINT),('SubSysId',wt.UINT),('Revision',wt.UINT),
+            ('DedicatedVideoMemory',c.c_size_t),('DedicatedSystemMemory',c.c_size_t),
+            ('SharedSystemMemory',c.c_size_t),('AdapterLuidLow',wt.DWORD),
+            ('AdapterLuidHigh',wt.LONG),('Flags',wt.UINT)]
+    def method(obj,index,restype,*args):
+        vtable=c.cast(obj,c.POINTER(c.POINTER(c.c_void_p))).contents
+        return c.WINFUNCTYPE(restype,c.c_void_p,*args)(vtable[index])
+    def release(obj):
+        method(obj,2,wt.ULONG)(obj)
+    factory=c.c_void_p()
+    iid=(c.c_ubyte*16).from_buffer_copy(uuid.UUID('770aae78-f26f-4dba-a829-253c83d1b387').bytes_le)
+    try:
+        create=c.WinDLL('dxgi').CreateDXGIFactory1
+        create.argtypes=[c.c_void_p,c.POINTER(c.c_void_p)]
+        create.restype=c.c_long
+        if create(c.byref(iid),c.byref(factory))<0:
+            return []
+        result=[]
+        for index in range(16):
+            ptr=c.c_void_p()
+            if method(factory,12,c.c_long,wt.UINT,c.POINTER(c.c_void_p))(factory,index,c.byref(ptr))<0:
+                break
+            try:
+                desc=Desc()
+                if method(ptr,10,c.c_long,c.POINTER(Desc))(ptr,c.byref(desc))>=0 and not (desc.Flags&2):
+                    result.append(Adapter(index,desc.Description,int(desc.DedicatedVideoMemory)))
+            finally:
+                release(ptr)
+        return result
+    except (OSError,AttributeError):
+        return []
+    finally:
+        if factory.value:
+            release(factory)
+
+
+def choices(devices):
+    return [('Auto (CPU unless faster GPU verified)','auto'),('CPU (MediaPipe)','cpu')]+[
+        (f'GPU {a.index}: {a.name} (experimental)',f'gpu:{a.index}') for a in devices]
+
+
+def model_files(root=MODEL_ROOT):
+    paths=[]
+    for name,digest in MODELS.items():
+        p=root/name
+        if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest()!=digest:
+            raise RuntimeError('Optional GPU models missing or invalid; run Enable_GPU.bat.')
+        paths.append(p)
+    return paths
+
+
+@dataclass
+class Point:
+    x:float
+    y:float
+    z:float
+
+
+@dataclass
+class Category:
+    category_name:str
+    score:float
+
+
+@dataclass
+class Result:
+    hand_landmarks:list
+    handedness:list
+    hand_world_landmarks:list
+
+
+class DirectMLDetector:
+    def __init__(self, device):
+        import onnxruntime as ort
+        if 'DmlExecutionProvider' not in ort.get_available_providers():
+            raise RuntimeError('DirectML unavailable; run Enable_GPU.bat and check GPU drivers.')
+        palm,hand=model_files()
+        from .onnx_hands import PalmDetection, HandLandmark
+        providers=[('DmlExecutionProvider',{'device_id':str(device.index)}),'CPUExecutionProvider']
+        self.palm=PalmDetection(str(palm),providers)
+        self.hand=HandLandmark(str(hand),providers)
+        self.label=f'DirectML GPU {device.index}: {device.name}'
+        # Warm up both graphs, including the landmark graph when no hand is visible.
+        import numpy as np
+        dummy=np.zeros((224,224,3),dtype=np.uint8)
+        self.palm.detect(dummy,.65)
+        self.hand.predict(dummy,np.array([[1,112,112,80,112,150,112,90]],dtype=np.float32))
+
+    def detect(self,bgr):
+        h,w=bgr.shape[:2]
+        palms=self.palm.detect(bgr,.65)
+        # Preserve ambiguous extra hands as observations so the router cannot
+        # silently treat a crowded scene as a single hand.
+        if len(palms)>2:
+            return Result([],[],[])
+        landmarks,world,scores,handedness=self.hand.predict(bgr,palms)
+        result=Result([],[],[])
+        for pts,xyz,presence,left in zip(landmarks,world,scores,handedness):
+            if presence<.65:
+                continue
+            result.hand_landmarks.append([Point(float(x)/w,float(y)/h,float(z)/w) for x,y,z in pts])
+            result.hand_world_landmarks.append([Point(float(x),float(y),float(z)) for x,y,z in xyz])
+            result.handedness.append([Category('Left' if left>=.5 else 'Right',float(max(left,1-left)))])
+        return result
+
+
+def comparable(cpu,gpu):
+    """A narrow startup sanity check, not an accuracy certification."""
+    import math
+    a,b=cpu.hand_landmarks,gpu.hand_landmarks
+    if not a or len(a)!=len(b):
+        return False
+    for i,points in enumerate(a):
+        label=cpu.handedness[i][0].category_name
+        matches=[j for j,category in enumerate(gpu.handedness) if category[0].category_name==label]
+        if len(matches)!=1:
+            return False
+        other=b[matches[0]]
+        if len(points)!=21 or len(other)!=21:
+            return False
+        errors=[math.hypot(p.x-q.x,p.y-q.y) for p,q in zip(points,other)]
+        if not all(math.isfinite(x) for x in errors) or statistics.median(errors)>.025 or max(errors)>.08:
+            return False
+    return True
+
+
+def faster(cpu_ms,gpu_ms):
+    return bool(cpu_ms and gpu_ms and statistics.median(gpu_ms)<statistics.median(cpu_ms)*.85)
+
+
+def select_devices(mode, devices):
+    if mode=='cpu':
+        return []
+    if mode=='auto':
+        return sorted(devices,key=lambda a:a.dedicated_bytes,reverse=True)
+    if mode.startswith('gpu:'):
+        return [a for a in devices if str(a.index)==mode[4:]]
+    return []

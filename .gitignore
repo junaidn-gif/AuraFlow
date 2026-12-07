@@ -14,3 +14,6 @@ hand_profile.json
 *.log
 .env
 .env.*
+
+# Optional downloaded GPU models
+models/gpu/

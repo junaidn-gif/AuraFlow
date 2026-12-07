@@ -3,7 +3,7 @@
 # AuraFlow
 ### Hands-free Windows control powered by computer vision
 
-**Version 2.9.4** · Python · OpenCV · MediaPipe · Qt
+**Version 2.9.5** · Python · OpenCV · MediaPipe · Qt
 
 Control your desktop with hand gestures—no mouse or keyboard required for supported actions.
 
@@ -43,7 +43,7 @@ The camera opens automatically. Controls become available after camera settling 
 1. Download the project ZIP (or clone the repository) and extract it into a **new folder**. Keep its contents together.
 2. Install 64-bit Python 3.12 if needed.
 3. Double-click **`Start_AuraFlow.bat`**. On first launch, the script installs dependencies.
-4. Confirm the application title says **AuraFlow 2.9.4**.
+4. Confirm the application title says **AuraFlow 2.9.5**.
 5. Allow desktop camera access in Windows privacy settings if the webcam is blocked.
 6. Enroll your hands using the instructions below before attempting gesture controls.
 
@@ -170,7 +170,7 @@ Potential future improvements (not claims about existing functionality):
 
 ---
 
-**AuraFlow 2.9.4** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
+**AuraFlow 2.9.5** · Built for hands-free desktop interaction. Feedback and contributions are welcome once the repository is published.
 
 
 ### Cursor settings (2.8.8)
@@ -204,3 +204,6 @@ The dashboard's Performance report exports a bounded recent live-session JSON sn
 
 ### Parallel camera pipeline (2.9.4)
 A dedicated capture thread owns the camera and publishes only its newest frame. Inference consumes that frame without waiting for the next read after every inference. Old frames are intentionally overwritten, never queued for gesture execution. The dashboard shows camera-read FPS separately from processed tracking FPS. Performance reports include capture FPS, overwritten frames, inference and total processing duration, and frame age before inference. Camera reconnect resets the diagnostic window. Duplicate color conversion is avoided when capture and inference resolution match. A stalled camera driver can still delay shutdown; no unsupported camera FPS is guaranteed.
+
+### Optional GPU inference (2.9.5, experimental)
+On Windows x64, close AuraFlow and run Enable_GPU.bat once from the source project. It installs optional ONNX Runtime DirectML and downloads two SHA-256 verified ONNX models. CPU operation remains the default fallback and requires no GPU setup. Settings → Processing device lists DXGI adapters by name/index, including integrated and dedicated GPUs. Explicit GPU selection runs the palm and landmark models using DirectML (some unsupported operators may run on CPU). Auto tests available adapters on a startup hand frame, selects a GPU only if landmark/label agreement and measured speed pass a conservative check; show a hand when connecting the camera. If no hand is observed in the startup window or the optional backend is unavailable, Auto retains CPU. Runtime failures fall back to MediaPipe and reset pending gestures. Hover the FPS display to see active backend/fallback reason, or export a performance report. This alternative model pipeline detects palms every frame and is not identical to MediaPipe video tracking; accuracy, handedness, enrollment compatibility and speed must be checked on physical hardware. The ordinary CI portable build remains CPU-only; GPU installation is currently for the source launcher. No simultaneous multi-GPU operation.

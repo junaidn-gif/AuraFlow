@@ -39,3 +39,6 @@ The application verifies the model hash before opening the camera.
 
 The app's hand illustration and icons are code-drawn vectors. No third-party
 photos, fonts, audio files, or generated bitmap assets are needed.
+
+## Optional DirectML backend
+The optional ONNX wrapper is adapted from Yakhyokhuja Valikhujaev, mediapipe-hand-landmark-onnx, commit 929c210b1d7362ceae83f2a301055bb139315e9e (Apache-2.0). Copyright header retained; session options modified for DirectML. See models/gpu-backend-LICENSE.txt. The release ONNX weights originate from Google's MediaPipe models through PINTO0309 conversions; verified release hashes are pinned in auraflow/gpu.py. ONNX Runtime DirectML is optional and subject to its own license notices. No model downloads occur unless Enable_GPU.bat is explicitly run.

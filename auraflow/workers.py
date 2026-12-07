@@ -14,6 +14,7 @@ from .handsfree import hand_label
 from .identity import features
 from .performance import PerformancePolicy, inference_size
 from .capture import CaptureThread
+from .gpu import adapters, select_devices, DirectMLDetector, comparable, faster, model_files
 
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
@@ -27,10 +28,13 @@ class CameraWorker(QThread):
     ready = Signal()
     error = Signal(str)
 
-    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto'):
+    def __init__(self, camera=0, mirror=True, swap=False, performance='Auto', accelerator='auto'):
         super().__init__()
         self.camera, self.mirror, self.swap = camera, mirror, swap
         self.policy = PerformancePolicy(performance)
+        self.accelerator=accelerator
+        self.backend='CPU (MediaPipe)'
+        self.backend_note=''
         self.capture_size = (0,0)
         self.processing_size = (0,0)
         self.source_fps = 0.0
@@ -61,6 +65,21 @@ class CameraWorker(QThread):
                 min_hand_detection_confidence=.65, min_hand_presence_confidence=.65,
                 min_tracking_confidence=.65)
             detector = vision.HandLandmarker.create_from_options(options)
+            gpu=None
+            candidates=select_devices(self.accelerator,adapters())
+            if self.accelerator!='cpu':
+                try: model_files()
+                except (OSError,RuntimeError) as exc:
+                    candidates=[]; self.backend_note=str(exc)
+            if self.accelerator.startswith('gpu:') and not candidates and not self.backend_note:
+                self.backend_note='Requested GPU unavailable; using CPU.'
+            if self.accelerator.startswith('gpu:') and candidates:
+                try:
+                    gpu=DirectMLDetector(candidates[0]); self.backend=gpu.label
+                except Exception as exc:
+                    self.backend_note='GPU initialization failed; CPU fallback: '+str(exc)
+            auto_pending=self.accelerator=='auto' and bool(candidates)
+            auto_deadline=None
             capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=="win32")
             capture.start()
             last_stamp, previous, fps = 0, None, 0.0
@@ -78,8 +97,7 @@ class CameraWorker(QThread):
                     continue
                 if not ready:
                     self.source_fps=capture.reported_fps
-                    self.ready.emit()
-                    ready=True
+                    if auto_deadline is None: auto_deadline=time.monotonic()+2.0
                 work_started=time.monotonic()
                 height,width=frame.shape[:2]
                 self.capture_size=(width,height)
@@ -90,8 +108,57 @@ class CameraWorker(QThread):
                 stamp=max(last_stamp+1,int(captured_at*1000))
                 last_stamp=stamp
                 inference_started=time.monotonic()
-                result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=inference_rgb),stamp)
+                cpu_image=mp.Image(image_format=mp.ImageFormat.SRGB,data=inference_rgb)
+                if gpu is not None:
+                    try:
+                        result=gpu.detect(work)
+                    except Exception as exc:
+                        gpu=None; self.backend='CPU (MediaPipe)'
+                        self.backend_note='GPU runtime failure; CPU fallback: '+str(exc)
+                        result=detector.detect_for_video(cpu_image,stamp)
+                else:
+                    result=detector.detect_for_video(cpu_image,stamp)
                 inference_ms=(time.monotonic()-inference_started)*1000
+                if not ready and auto_pending:
+                    if not result.hand_landmarks and time.monotonic()<auto_deadline:
+                        continue
+                    auto_pending=False
+                    if result.hand_landmarks:
+                        # Compare warmed CPU and GPU on the same real hand frame
+                        # before any OS actions can be emitted. Keep CPU if uncertain.
+                        cpu_times=[]
+                        for _ in range(3):
+                            last_stamp+=1
+                            started=time.monotonic()
+                            cpu_result=detector.detect_for_video(cpu_image,last_stamp)
+                            cpu_times.append((time.monotonic()-started)*1000)
+                        best=min(cpu_times) # only for the initial display note
+                        for device in candidates:
+                            if self.isInterruptionRequested(): break
+                            try:
+                                candidate=DirectMLDetector(device)
+                                gpu_times=[]
+                                for _ in range(3):
+                                    started=time.monotonic()
+                                    gpu_result=candidate.detect(work)
+                                    gpu_times.append((time.monotonic()-started)*1000)
+                                if comparable(cpu_result,gpu_result) and faster(cpu_times,gpu_times):
+                                    if gpu is None or faster(best_gpu_times,gpu_times):
+                                        gpu=candidate; best_gpu_times=gpu_times
+                            except Exception as exc:
+                                self.backend_note='Auto GPU probe failed: '+str(exc)
+                        if gpu is not None:
+                            self.backend=gpu.label
+                            self.backend_note='Auto selected GPU after startup hand-frame comparison.'
+                        else:
+                            self.backend_note='Auto retained CPU: no faster matching GPU result.'
+                    else:
+                        self.backend_note='Auto retained CPU: no hand during startup benchmark.'
+                    # Never emit commands from the old benchmark frame.
+                    continue
+                if not ready:
+                    self.ready.emit()
+                    ready=True
                 # Normalize geometry using original dimensions, not rounded
                 # inference sizes. Display the native camera frame.
                 rgb=inference_rgb if work is frame else cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
@@ -118,7 +185,8 @@ class CameraWorker(QThread):
                 meta=dict(capture_fps=capture_fps,capture_sequence=sequence,
                           capture_overwritten=overwritten,inference_ms=inference_ms,
                           processing_ms=processing_ms,queue_ms=max(0,(work_started-captured_at)*1000),
-                          capture_size=(width,height),processing_size=(iw,ih))
+                          capture_size=(width,height),processing_size=(iw,ih),
+                          backend=self.backend,backend_note=self.backend_note)
                 packet = (image, hands, poses, fps, captured_at, meta)
                 with self.lock:
                     self.latest = packet
