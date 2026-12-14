@@ -261,6 +261,7 @@ class ControlWorker(QThread):
         self.stopping = False
         self.epoch = 0
         self.drag_heartbeat_at = None
+        self.awaiting_reset=False
 
     def renew_drag(self):
         # Only called for a fresh, valid camera observation of a held drag.
@@ -270,6 +271,7 @@ class ControlWorker(QThread):
     def invalidate(self):
         with self.condition:
             self.epoch += 1
+            self.awaiting_reset=False
             self.drag_heartbeat_at = None
             self.queue.clear()
             self.queue.append((Action('drag_up'), 0, self.epoch))
@@ -278,6 +280,7 @@ class ControlWorker(QThread):
 
     def submit(self, action, display=0):
         with self.condition:
+            if self.awaiting_reset: return
             if action.name == 'drag_down':
                 self.drag_heartbeat_at = time.monotonic()
             if action.name in ("volume", "brightness", "read_audio", "read_display"):
@@ -338,12 +341,27 @@ class ControlWorker(QThread):
                     data = controller.perform(action, display)
                     self.result.emit(action.name, data, epoch)
                 except Exception as exc:
-                    try:
-                        controller.release_drag()
-                    except Exception as release_error:
-                        self.error.emit('release_failed', str(release_error), epoch)
+                    failed='drag_up' if expired else action.name
+                    if failed in ('move','click','drag_down','drag_move','drag_up'):
+                        # No queued press may follow a failed move while the GUI
+                        # is waiting for this error signal.
+                        with self.condition:
+                            if epoch==self.epoch:
+                                self.queue.clear()
+                                self.awaiting_reset=True
+                                self.drag_heartbeat_at=None
+                    # Retry release only. Never repeat a press or stale move.
+                    for delay in (0,.025,.075,.15):
+                        if delay: time.sleep(delay)
+                        try:
+                            controller.release_drag()
+                        except Exception as release_error:
+                            last_error=str(release_error)
+                        else:
+                            self.error.emit(failed, str(exc), epoch)
+                            break
                     else:
-                        self.error.emit('drag_up' if expired else action.name, str(exc), epoch)
+                        self.error.emit('release_failed',last_error,epoch)
         except Exception as exc:
             self.error.emit("startup", str(exc), self.epoch)
         finally:

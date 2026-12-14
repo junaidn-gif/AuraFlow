@@ -13,6 +13,7 @@ def hand_label(raw, swap=False):
 class HandsFree:
     def __init__(self, drag_enabled=False):
         self.drag_enabled = drag_enabled
+        self.fist_thumb_pause = False
         self.single = GestureEngine('Auto')
         self.paused = False
         self.motion_recovery = False
@@ -89,6 +90,13 @@ class HandsFree:
                 self.single.freeze_cursor()
                 self.status='Released · hand tracking changed'
                 return [Action('drag_up')]
+        # After a click the pointer may leave the frame while the other
+        # hand still looks like a thumb-up. Do not start the pause timer.
+        if (not self.paused and not self.fist_thumb_pause and len(poses)==1
+                and poses[0].kind=='thumb_up'):
+            self.update([],now)
+            self.status='Point to move · Ctrl+Alt+P to pause'
+            return []
         if not point or self.paused or (len(poses)>1 and not pair):
             # Preserve zoom and other two-hand commands. A single pinch
             # must never fall back to the legacy click engine in this mode.

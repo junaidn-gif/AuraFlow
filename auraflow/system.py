@@ -75,8 +75,16 @@ class WindowsInput:
 
     def move(self, xy):
         width, height = self.user32.GetSystemMetrics(0), self.user32.GetSystemMetrics(1)
-        if not self.user32.SetCursorPos(round(xy[0] * (width - 1)), round(xy[1] * (height - 1))):
-            raise RuntimeError("Windows could not move the pointer.")
+        x,y=round(xy[0]*(width-1)),round(xy[1]*(height-1))
+        # Press/release frequently land on the same pixel as the last move.
+        # Read the actual position because other apps can reposition it.
+        point=wintypes.POINT()
+        if self.user32.GetCursorPos(ctypes.byref(point)) and (point.x,point.y)==(x,y):
+            return
+        ctypes.set_last_error(0)
+        if not self.user32.SetCursorPos(x,y):
+            code=ctypes.get_last_error()
+            raise RuntimeError(f"Windows could not move the pointer. Win32 error {code}.")
 
     def cursor_position(self):
         """Read the current cursor in the same primary-screen space as move."""
@@ -109,7 +117,7 @@ class WindowsInput:
 
     def corner_stop(self):
         point = wintypes.POINT()
-        return bool(self.user32.GetCursorPos(ctypes.byref(point)) and point.x <= 2 and point.y <= 2)
+        return bool(self.user32.GetCursorPos(ctypes.byref(point)) and 0 <= point.x <= 2 and 0 <= point.y <= 2)
 
 
 class Audio:

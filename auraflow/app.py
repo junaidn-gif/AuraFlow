@@ -61,7 +61,7 @@ GUIDE=[('01 / PRECISION','Point → move · opposite fist → click / drag','Use
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
        ('05 / SPATIAL ZOOM','Pinch with both hands','Spread apart to zoom in; bring together to zoom out. Two fists reset.'),
-       ('06 / QUICK ACTIONS','Two V signs → screenshot','Two open palms → show desktop. Left thumbs-up only → pause / resume.'),
+       ('06 / QUICK ACTIONS','Two V signs → screenshot','Two open palms → show desktop. In fist-click mode, left thumbs-up resumes. Use Pause or Ctrl+Alt+P to pause. Gesture pausing is optional in Cursor settings.'),
        ('07 / APPS','Four fingers → desktop apps','Keep all four fingers up and tuck your thumb across your palm. Swipe right for Alt+Tab or left for Alt+Shift+Tab. Briefly close your hand to repeat.'),
        ('08 / CLOSE','Middle finger only → close app','Tuck thumb and other fingers. Hold one hand steady for 1.2 seconds to send Alt+F4 to the focused window. Save prompts are not dismissed.')]
 
@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.14.1 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.14.2 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -105,10 +105,13 @@ class MainWindow(QMainWindow):
         self.identity.threshold=threshold if threshold in (.07,.10,.14) else .10
         self.enrollment_label=None
         self.router=HandsFree(drag_enabled=True)
+        self.router.fist_thumb_pause=self.settings.value('fist_thumb_pause',False,bool)
         self.noise_adaptive=NoiseAdaptive()
         self.calibration=None
         self.window_release_guard=False
         self.tracking_gap=False
+        self.last_pointer_error=None
+        self.last_pause_event=None
         self.pause_reason=''
         self.last_tick_at=None
         self.diagnostics=LiveDiagnostics()
@@ -147,7 +150,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.1  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.2  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -217,10 +220,12 @@ class MainWindow(QMainWindow):
                 'camera_backend_indices':getattr(self,'camera_indices',None),
                 'capture_properties':getattr(self.camera,'capture_properties',{}) if self.camera else {},
                 'demo':self.demo,'hand_verification_enabled':self.verification_enabled,
+                'last_pause_event':self.last_pause_event,
+                'last_pointer_error':self.last_pointer_error,
                 'metrics':self.diagnostics.summary()}
         # Pause only after taking the snapshot, so the report describes use.
         was_paused=self.router.paused
-        self.pause()
+        self.pause('Dialog')
         try:
             path,_=QFileDialog.getSaveFileName(self,'Save local performance report',
                         'AuraFlow-performance.json','JSON (*.json)')
@@ -247,6 +252,10 @@ class MainWindow(QMainWindow):
         click_box.setCurrentIndex(click_box.findData(self.click_mode))
         click_box.currentIndexChanged.connect(lambda _: self.set_click_mode(click_box.currentData()))
         card.box.addWidget(click_box)
+        thumb_pause=QCheckBox('Allow left thumbs-up to pause in fist-click mode')
+        thumb_pause.setChecked(self.router.fist_thumb_pause)
+        thumb_pause.toggled.connect(self.set_fist_thumb_pause)
+        card.box.addWidget(thumb_pause)
         self.cursor_sliders={}; self.cursor_readouts={}
         self.cursor_advanced=QWidget(); advanced_box=QVBoxLayout(self.cursor_advanced); advanced_box.setContentsMargins(0,0,0,0)
         advanced_toggle=button('Fine-tune cursor (advanced)'); advanced_toggle.clicked.connect(lambda: self.cursor_advanced.setVisible(not self.cursor_advanced.isVisible())); card.box.addWidget(advanced_toggle)
@@ -271,7 +280,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self,'Cursor calibration','A live camera is required.')
             return
         was_paused=self.router.paused
-        self.pause(); self.settings_open=True
+        self.pause('Dialog'); self.settings_open=True
         self.calibration=Calibration()
         dialog=QDialog(self); dialog.setWindowTitle('Cursor calibration'); dialog.resize(440,220)
         box=QVBoxLayout(dialog)
@@ -340,6 +349,10 @@ class MainWindow(QMainWindow):
         finally:
             timer.stop(); self.calibration=None; self.settings_open=False
             self.router.reset(); self.router.paused=was_paused
+
+    def set_fist_thumb_pause(self,enabled):
+        self.router.fist_thumb_pause=bool(enabled)
+        self.settings.setValue('fist_thumb_pause',bool(enabled))
 
     def set_click_mode(self,mode):
         self.click_mode=mode
@@ -431,7 +444,7 @@ class MainWindow(QMainWindow):
 
     def open_hands(self):
         was_paused=self.router.paused
-        self.pause(); self.identity.tracks.clear()
+        self.pause('Dialog'); self.identity.tracks.clear()
         self.settings_open=True
         dialog=QDialog(self); dialog.setWindowTitle('My hands · local geometry filter'); dialog.resize(500,360)
         box=QVBoxLayout(dialog)
@@ -510,7 +523,7 @@ class MainWindow(QMainWindow):
 
     def camera_error(self,message):
         self.last_error=message; self.feedback.setText(message); self.state.setText('CAMERA UNAVAILABLE')
-        self.pause()
+        self.pause('Camera unavailable')
 
     def camera_finished(self):
         self.camera=None; self.camera_live=False; self.ready_at=None
@@ -520,7 +533,7 @@ class MainWindow(QMainWindow):
 
     def restart_camera(self):
         if self.demo: return
-        self.pause(); self.restart_pending=True
+        self.pause('Camera restart'); self.restart_pending=True
         if self.camera: self.camera.requestInterruption()
         else: self.restart_pending=False; self.start_camera()
 
@@ -555,6 +568,8 @@ class MainWindow(QMainWindow):
         if self.pointer_worker: self.pointer_worker.invalidate()
 
     def pause(self,reason='Manual pause'):
+        if reason!='Dialog':
+            self.last_pause_event={'reason':reason,'time':time.strftime('%Y-%m-%d %H:%M:%S')}
         self.pause_reason=reason
         self.router.paused=True; self.router.reset(); self.ready_at=None
         self.invalidate_controls()
@@ -726,6 +741,8 @@ class MainWindow(QMainWindow):
         for action in actions:
             if action.name=='toggle_pause':
                 self.pause_reason='Left thumbs-up' if self.router.paused else ''
+                if self.router.paused:
+                    self.last_pause_event={'reason':self.pause_reason,'time':time.strftime('%Y-%m-%d %H:%M:%S')}
                 self.invalidate_controls()
             elif self.demo:
                 if action.name=='volume': self.volume.set_level(action.value)
@@ -767,6 +784,7 @@ class MainWindow(QMainWindow):
 
     def pointer_error(self,name,message,epoch):
         if self.pointer_worker and epoch != self.pointer_worker.epoch: return
+        self.last_pointer_error={'action':name,'message':message,'time':time.strftime('%Y-%m-%d %H:%M:%S')}
         self.show_control_error(name,message)
 
     def error(self,name,message,epoch):
@@ -782,7 +800,10 @@ class MainWindow(QMainWindow):
             # The worker confirmed button release. Drop stale input and
             # briefly back off rather than retrying the failed click.
             self.release_for_window_transition()
-            self.ready_at=time.monotonic()+.35
+            self.ready_at=time.monotonic()+.12
+            self.error_until=self.ready_at
+            self.error_message='Pointer interrupted · waiting for new movement'
+            self.feedback.setText(self.error_message)
 
     def load_tuning(self):
         self.router.single.cursor_reanchor=self.settings.value('cursor_reanchor',True,bool)
