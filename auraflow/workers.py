@@ -340,9 +340,10 @@ class ControlWorker(QThread):
                 except Exception as exc:
                     try:
                         controller.release_drag()
-                    except Exception:
-                        pass
-                    self.error.emit('drag_up' if expired else action.name, str(exc), epoch)
+                    except Exception as release_error:
+                        self.error.emit('release_failed', str(release_error), epoch)
+                    else:
+                        self.error.emit('drag_up' if expired else action.name, str(exc), epoch)
         except Exception as exc:
             self.error.emit("startup", str(exc), self.epoch)
         finally:
@@ -350,6 +351,6 @@ class ControlWorker(QThread):
                 try:
                     controller.release_drag()
                 except Exception as exc:
-                    self.error.emit('drag_up', str(exc), self.epoch)
+                    self.error.emit('release_failed', str(exc), self.epoch)
             if com is not None:
                 com.CoUninitialize()
