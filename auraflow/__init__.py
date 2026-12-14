@@ -1,2 +1,2 @@
 """AuraFlow — local, hands-free desktop controls."""
-__version__ = "2.13.6"
+__version__ = "2.13.7"

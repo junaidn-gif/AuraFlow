@@ -78,7 +78,7 @@ class HandsFree:
             # Small palm tremor must not turn an ordinary click into a drag.
             if not d['moving']:
                 if math.hypot(dx,dy) < .004:
-                    self.status = 'Pinch held · move hand to drag'
+                    self.status = 'Button held · move hand to drag'
                     return []
                 d['moving'] = True
             gx, gy = d['gain']
@@ -87,7 +87,7 @@ class HandsFree:
             if raw != target:
                 d['base'] = tuple(b+t-r for b,t,r in zip(d['base'],target,raw))
             self.single.remember_cursor(d['filter'].update(self.single.cursor,target,gx,gy,dt,d['smooth']))
-            self.status = 'Dragging · open pinch to release'
+            self.status = 'Dragging · open thumb to release'
             self.progress = 1
             return [Action('drag_move', self.single.cursor)]
 
@@ -149,7 +149,7 @@ class HandsFree:
                               self.single.cursor_gain*self.single.cursor_gain_y),
                         smooth=self.single.smooth if self.single.cursor_smooth is None else self.single.cursor_smooth)
                     actions[i] = Action('drag_down', action.value)
-                    self.status = 'Pinch held · move hand to drag'
+                    self.status = 'Button held · move hand to drag'
                 elif action.name == 'click':
                     # Never press without a confirmed pointer destination.
                     actions[i] = None

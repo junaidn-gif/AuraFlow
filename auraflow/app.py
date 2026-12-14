@@ -19,7 +19,7 @@ from .calibration import Calibration, recommend, adaptive_smoothing
 from .diagnostics import LiveDiagnostics, system_summary
 from . import __version__
 from .handsfree import HandsFree
-from .gestures import Action, analyze, preview_to_screen, map_motion, pointer_contact
+from .gestures import Action, analyze, preview_to_screen, map_motion, pointer_contact, ThumbTuck
 from .demo import landmarks
 from .identity import HandIdentity
 
@@ -56,7 +56,7 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Keep your index extended and lift your middle fingertip clear of the folded fingers before touching it to your thumb to press. Move while touching to drag, then separate to release. Change the click finger in Cursor settings.'),
+GUIDE=[('01 / PRECISION','Point → move · thumb tuck → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Keep pointing with your thumb out. Fold it across your palm to press, move to drag and extend it to release. Cursor settings also offers middle and index pinches.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -93,10 +93,12 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.6 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.13.7 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
-        self.middle_click=self.settings.value('thumb_middle_click',True,bool)
+        self.thumb_tuck=ThumbTuck()
+        self.click_mode=self.settings.value('pointer_click_mode','tuck',str)
+        if self.click_mode not in ('tuck','middle','index'): self.click_mode='tuck'
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
         self.verification_enabled=self.settings.value('verify_hands',True,bool)
         threshold=self.settings.value('hand_threshold',.10,float)
@@ -143,7 +145,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.6  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.7  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -232,14 +234,16 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. Keep pointing. Lift the middle fingertip away from your palm and touch it to your thumb to press, hold and move to drag, separate to release.','muted',True))
+        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. For thumb tuck, point with your thumb out, then fold it across your palm. Hold to drag and extend to release.','muted',True))
         self.cursor_reanchor_box=QCheckBox('Reset pointer to fingertip on each new point')
         self.cursor_reanchor_box.setChecked(self.router.single.cursor_reanchor)
         self.cursor_reanchor_box.toggled.connect(self.set_cursor_reanchor)
         card.box.addWidget(self.cursor_reanchor_box)
-        click_box=QCheckBox('Click with thumb + middle finger (off uses index)')
-        click_box.setChecked(self.middle_click)
-        click_box.toggled.connect(self.set_middle_click)
+        click_box=QComboBox()
+        for title,mode in [('Click: Thumb tuck','tuck'),('Click: Thumb + middle','middle'),('Click: Thumb + index','index')]:
+            click_box.addItem(title,mode)
+        click_box.setCurrentIndex(click_box.findData(self.click_mode))
+        click_box.currentIndexChanged.connect(lambda _: self.set_click_mode(click_box.currentData()))
         card.box.addWidget(click_box)
         self.cursor_sliders={}; self.cursor_readouts={}
         self.cursor_advanced=QWidget(); advanced_box=QVBoxLayout(self.cursor_advanced); advanced_box.setContentsMargins(0,0,0,0)
@@ -335,9 +339,10 @@ class MainWindow(QMainWindow):
             timer.stop(); self.calibration=None; self.settings_open=False
             self.router.reset(); self.router.paused=was_paused
 
-    def set_middle_click(self,enabled):
-        self.middle_click=bool(enabled)
-        self.settings.setValue('thumb_middle_click',self.middle_click)
+    def set_click_mode(self,mode):
+        self.click_mode=mode
+        self.thumb_tuck.reset()
+        self.settings.setValue('pointer_click_mode',mode)
         self.router.reset()
         self.invalidate_controls()
 
@@ -542,6 +547,7 @@ class MainWindow(QMainWindow):
             self.feedback.setText('Mouse released after an input interruption · open your hand')
 
     def invalidate_controls(self):
+        self.thumb_tuck.reset()
         if self.worker: self.current_epoch=self.worker.invalidate()
         if self.pointer_worker: self.pointer_worker.invalidate()
 
@@ -646,7 +652,8 @@ class MainWindow(QMainWindow):
 
     def process(self,poses,now):
         if not self.demo:
-            poses=pointer_contact(poses,self.middle_click)
+            if self.click_mode!='tuck':
+                poses=pointer_contact(poses,self.click_mode=='middle')
         if self.calibration is not None:
             valid=[p for p in poses if p is not None]
             if len(valid)==1: self.calibration.observe(self.preview_pose(valid[0]))
@@ -680,6 +687,10 @@ class MainWindow(QMainWindow):
             return
         poses=[p for p in poses if p]
         self.hands.setText('   ·   '.join(p.hand+' hand' for p in poses) or 'No hands in view')
+        self.router.single.tuck_mode=not self.demo and self.click_mode=='tuck'
+        if self.router.single.tuck_mode:
+            if self.router.paused: self.thumb_tuck.reset()
+            poses=self.thumb_tuck.update(poses,now)
         mapped=[self.preview_pose(p) for p in poses]
         if self.smart_precision and not self.router.paused and self.router.drag is None and len(mapped)==1:
             point=mapped[0]

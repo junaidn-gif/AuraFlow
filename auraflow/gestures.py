@@ -54,6 +54,7 @@ class Pose:
     middle_ratio: float | None = None
     index_open: bool = False
     middle_presented: bool = False
+    thumb_across: float | None = None
 
 
 def map_motion(pose, anchor, sx, sy):
@@ -139,11 +140,17 @@ def analyze(points, width=640, height=480, hand=""):
                for i in (0,1)) / (palm_len*palm_len)
     presented = (lift > .08 and distance(12,9) > .22*palm_len
                  and distance(12,16) > .30*palm_len)
+    # Project onto the index-to-pinky knuckle axis so either hand works.
+    span=distance(5,17)
+    across=None
+    if span>.42*palm_len:
+        across=sum((pts[4][i]-pts[5][i])*(pts[17][i]-pts[5][i])
+                   for i in (0,1))/(span*span)
     # Keep the knuckle reference for non-cursor gestures (zoom and scroll).
     return Pose(kind, ratio, tuple(points[5][:2]), palm, hand,
                 fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len,
                 point_hint=point_hint, middle_ratio=distance(4,12)/palm_len,
-                index_open=index_straight, middle_presented=presented)
+                index_open=index_straight, middle_presented=presented, thumb_across=across)
 
 
 def pointer_contact(poses, middle):
@@ -163,6 +170,54 @@ def pointer_contact(poses, middle):
         # Resting contact means free movement, including release after a drag.
         return [replace(p,ratio=1.0)]
     return [replace(p,ratio=p.middle_ratio)]
+
+
+class ThumbTuck:
+    """Require a deliberate outward start before each one-hand tuck."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.hand=self.last=self.out_since=None
+        self.armed=self.held=False
+
+    def update(self, poses, now):
+        from dataclasses import replace
+        p=poses[0] if len(poses)==1 else None
+        if p is None or p.kind!='point':
+            self.reset()
+            if p is not None and p.kind=='neutral' and p.point_hint:
+                return [replace(p,ratio=1.0)]
+            return poses
+        if self.hand!=p.hand or self.last is None or not 0<=now-self.last<=.16:
+            self.reset()
+        self.hand,self.last=p.hand,now
+        x=p.thumb_across
+        ratio=1.0
+        if x is None or not p.index_open or p.ratio<.38:
+            self.reset()
+            if p.ratio<.38:
+                return [replace(p,kind='neutral',point_hint=False)]
+        elif self.held and x>.06:
+            ratio=.10
+        elif x<-.15:
+            if self.held:
+                self.reset()
+                self.hand,self.last=p.hand,now
+            if self.out_since is None:
+                self.out_since=now
+            if now-self.out_since>=.12:
+                self.armed=True
+        elif self.held:
+            self.reset()
+        else:
+            self.out_since=None
+            if self.armed and x>=.32:
+                self.held=True
+                ratio=.10
+            elif self.armed and x>.06:
+                ratio=.35
+        return [replace(p,ratio=ratio)]
 
 
 class GestureEngine:
@@ -423,7 +478,7 @@ class GestureEngine:
                     if pose.ratio > arm_threshold:
                         # The index moves before the fingers touch. Suppress
                         # those early frames and the whole reopening motion.
-                        self.status = "Pinch motion · pointer locked"
+                        self.status = "Pointer locked"
                         self.click_since = None
                         return []
                 if pose.ratio > arm_threshold:
@@ -431,7 +486,7 @@ class GestureEngine:
                     self.click_since = None
                 elif pose.ratio < click_threshold:
                     self.freeze_cursor()
-                    self.status = "Pinch held · click"
+                    self.status = "Press held · click"
                     if not self.click_ready or self.click_down:
                         return []
                     if self.click_since is None:
@@ -447,11 +502,11 @@ class GestureEngine:
                     # Freeze through the approach zone. Closing the thumb can
                     # slightly pull the index finger and should not drag the cursor.
                     self.freeze_cursor()
-                    self.status = "Pinch starting · pointer frozen"
+                    self.status = "Pointer frozen"
                     self.click_since = None
                     return []
                 self.click_since = None
-                self.status = "Point to move · pinch to click"
+                self.status = "Point to move · tuck thumb to click" if pose.thumb_across is not None and getattr(self,"tuck_mode",False) else "Point to move · pinch to click"
                 # First activation starts at the fingertip. Later activations
                 # use the current desktop position and only track tip displacement.
                 if now - self.since < .18:
