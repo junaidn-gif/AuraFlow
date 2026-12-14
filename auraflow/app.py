@@ -15,7 +15,7 @@ from .camera_devices import discover, resolve
 from .camera_controls import valid_controls
 from .smart_precision import NoiseAdaptive
 from .gpu import adapters, choices
-from .calibration import Calibration, recommend
+from .calibration import Calibration, recommend, adaptive_smoothing
 from .diagnostics import LiveDiagnostics, system_summary
 from . import __version__
 from .handsfree import HandsFree
@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.3 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.13.4 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -142,7 +142,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.3  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.4  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -264,31 +264,59 @@ class MainWindow(QMainWindow):
         self.calibration=Calibration()
         dialog=QDialog(self); dialog.setWindowTitle('Cursor calibration'); dialog.resize(440,220)
         box=QVBoxLayout(dialog)
-        text=label('Hold one pointing hand steady for 3 seconds, then sweep through your comfortable horizontal and vertical range for 6 seconds. Keep the other hand out of view. No desktop actions will run.','status',True)
+        text=label('Point with one index finger. Hold still, then follow two movement prompts. Use your normal seated position and comfortable reach. Desktop actions are paused.','status',True)
         box.addWidget(text)
         start=button('Start calibration'); box.addWidget(start)
         apply=button('Apply recommended settings'); apply.setEnabled(False); box.addWidget(apply)
         cancel=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel); cancel.rejected.connect(dialog.reject); box.addWidget(cancel)
         timer=QTimer(dialog); timer.setInterval(100)
-        deadline=[0.0]; recommendation={}
+        steps=[('steady','Hold still near the centre',3),
+               ('sweep','Move left and right across your comfortable reach',4),
+               ('vertical','Move up and down across your comfortable reach',4)]
+        recommendation={}
+        stage=0
+        remaining=0
+        previous=0
+        def next_step():
+            nonlocal remaining,previous
+            phase,prompt,remaining=steps[stage]
+            self.calibration.phase=phase
+            previous=time.monotonic()
+            text.setText(prompt)
         def begin():
-            self.calibration=Calibration(); self.calibration.phase='steady'
-            deadline[0]=time.monotonic()+3
+            nonlocal stage
+            recommendation.clear()
+            self.calibration=Calibration()
+            stage=0
+            next_step()
             start.setEnabled(False); apply.setEnabled(False); timer.start()
         def tick():
+            nonlocal stage,previous,remaining
             c=self.calibration
-            left=max(0,deadline[0]-time.monotonic())
-            if c.phase=='steady' and left<=0:
-                c.phase='sweep'; deadline[0]=time.monotonic()+6; left=6
-            if c.phase=='sweep' and left<=0:
-                timer.stop(); c.phase='done'; start.setEnabled(True)
-                try:
-                    recommendation.update(recommend(c.steady,c.sweep))
-                    text.setText(f"Recommended sensitivity {recommendation['cursor_gain']:.2f}× · horizontal {recommendation['cursor_gain_x']:.2f}× · vertical {recommendation['cursor_gain_y']:.2f}× · smoothing {recommendation['cursor_smooth']*1000:.0f} ms")
-                    apply.setEnabled(True)
-                except ValueError as exc: text.setText(str(exc))
+            phase,prompt,_=steps[stage]
+            now=time.monotonic()
+            dt=min(.2,now-previous); previous=now
+            samples=getattr(c,phase)
+            if len(samples)==getattr(c,'checked_count',0):
+                text.setText(f'{stage+1}/3 · {prompt}. Paused — point with one hand, using the same hand throughout.')
                 return
-            text.setText(('Hold pointing hand steady' if c.phase=='steady' else 'Sweep left/right and up/down')+f' · {math.ceil(left)} s')
+            c.checked_count=len(samples)
+            remaining-=dt
+            text.setText(f'{stage+1}/3 · {prompt} · {math.ceil(max(0,remaining))} s · {len(samples)} samples')
+            if remaining>0: return
+            stage+=1
+            c.checked_count=0
+            if stage<len(steps):
+                next_step()
+                return
+            timer.stop(); c.phase='done'; start.setEnabled(True)
+            start.setText('Try again')
+            try:
+                recommendation.update(recommend(c.steady,c.sweep,c.vertical))
+                r=recommendation
+                text.setText(f"Sensitivity {r['cursor_gain']:.2f}× · Horizontal {r['cursor_gain_x']:.2f}× · Vertical {r['cursor_gain_y']:.2f}× · Smoothing {r['cursor_smooth']*1000:.0f} ms")
+                apply.setEnabled(True)
+            except ValueError as exc: text.setText(str(exc))
         start.clicked.connect(begin); timer.timeout.connect(tick); apply.clicked.connect(dialog.accept)
         try:
             if dialog.exec()==QDialog.DialogCode.Accepted and recommendation:
@@ -296,6 +324,7 @@ class MainWindow(QMainWindow):
                     if key in recommendation:
                         slider=self.cursor_sliders[key]; slider.blockSignals(True)
                         slider.setValue(round(recommendation[key]*scale)); slider.blockSignals(False)
+                self.noise_adaptive.reset()
                 self.apply_cursor_settings()
         finally:
             timer.stop(); self.calibration=None; self.settings_open=False
@@ -643,7 +672,8 @@ class MainWindow(QMainWindow):
             point=mapped[0]
             if point.kind=='point' and point.ratio>.65 and point.fingertip is not None:
                 xy=point.screen_fingertip or point.fingertip
-                self.router.single.cursor_smooth=self.noise_adaptive.observe(xy,point.hand,point.screen_fingertip is not None,now)
+                live=self.noise_adaptive.observe(xy,point.hand,point.screen_fingertip is not None,now)
+                self.router.single.cursor_smooth=adaptive_smoothing(self.cursor_sliders['cursor_smooth'].value()/1000,live)
         recovered_before=self.router.recovered_points
         actions=self.router.update(mapped,now)
         if self.router.recovered_points>recovered_before: self.diagnostics.pointer_recoveries+=1
