@@ -66,6 +66,23 @@ GUIDE=[('01 / PRECISION','Point → move · opposite fist → click / drag','Use
        ('08 / CLOSE','Middle finger only → close app','Tuck thumb and other fingers. Hold one hand steady for 1.2 seconds to send Alt+F4 to the focused window. Save prompts are not dismissed.')]
 
 
+def caption_at(window,pos):
+    """Use physical screen pixels for Win32 hit testing on the primary display."""
+    import ctypes
+    from ctypes import wintypes
+    api=ctypes.WinDLL('user32')
+    api.WindowFromPoint.argtypes=[wintypes.POINT]
+    api.WindowFromPoint.restype=wintypes.HWND
+    api.SendMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+    api.SendMessageW.restype=ctypes.c_ssize_t
+    scale=QApplication.primaryScreen().devicePixelRatio()
+    x,y=round(pos.x()*scale),round(pos.y()*scale)
+    hwnd=int(window.winId())
+    if api.WindowFromPoint(wintypes.POINT(x,y))!=hwnd:
+        return False
+    return api.SendMessageW(hwnd,0x0084,0,(x & 0xffff)|((y & 0xffff)<<16))==2  # WM_NCHITTEST, HTCAPTION
+
+
 class MiniCamera(QWidget):
     """Small always-on-top companion; the main window keeps camera ownership."""
     def __init__(self, owner):
@@ -75,7 +92,9 @@ class MiniCamera(QWidget):
         self.resize(420, 350); self.setMinimumSize(300, 245)
         self.setStyleSheet(STYLE)
         box=QVBoxLayout(self); box.setContentsMargins(10,10,10,10); box.setSpacing(8)
-        head=QHBoxLayout(); head.addWidget(label('MINI CAMERA','eyebrow')); head.addStretch()
+        self.move_handle=label('MINI CAMERA','eyebrow')
+        self.move_handle.setToolTip('Point here and close the other hand to move this window')
+        head=QHBoxLayout(); head.addWidget(self.move_handle); head.addStretch()
         self.live=label('CONNECTING','chip'); head.addWidget(self.live)
         restore=button('Dashboard'); restore.clicked.connect(owner.restore_dashboard); head.addWidget(restore)
         box.addLayout(head)
@@ -93,7 +112,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.15.0 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.15.1 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -125,6 +144,7 @@ class MainWindow(QMainWindow):
         self.error_until=0; self.error_message=''
         self.action_until=0; self.action_message=''
         self.mini=None
+        self.window_drag=None
         self._build()
         if sys.platform=='win32' and not demo:
             from .system import WindowsInput
@@ -152,7 +172,9 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.15.0  /  Hands-free','muted'))
+        self.move_handle=label('AuraFlow','brand')
+        self.move_handle.setToolTip('Point here and close the other hand to move this window')
+        top.addWidget(self.move_handle); top.addWidget(label('2.15.0  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -569,6 +591,7 @@ class MainWindow(QMainWindow):
             self.feedback.setText('Mouse released after an input interruption · open your hand')
 
     def invalidate_controls(self):
+        self.window_drag=None
         self.thumb_tuck.reset()
         if self.worker: self.current_epoch=self.worker.invalidate()
         if self.pointer_worker: self.pointer_worker.invalidate()
@@ -742,6 +765,8 @@ class MainWindow(QMainWindow):
             actions=self.router.update(mapped,now)
         if dialog is not None:
             actions=self.dialog_actions(dialog,actions)
+        if not self.demo and dialog is None and not self.router.paused:
+            actions=self.route_window_drag(actions)
         if self.router.recovered_points>recovered_before: self.diagnostics.pointer_recoveries+=1
         if not self.demo and self.pointer_worker and self.router.holding_button:
             self.pointer_worker.renew_drag()
@@ -771,6 +796,63 @@ class MainWindow(QMainWindow):
         self.state.setText('DEMO' if self.demo else 'PAUSED' if self.router.paused else 'LIVE')
         self.pause_btn.setText('Resume' if self.router.paused else 'Pause')
         self.sync_mini()
+
+    def window_at_handle(self,pos):
+        if QApplication.activePopupWidget() or QApplication.activeModalWidget():
+            return None
+        for window in (self.mini,self):
+            if window is None or not window.isVisible() or window.isMinimized():
+                continue
+            if not window.frameGeometry().contains(pos): continue
+            handle=window.move_handle
+            if QApplication.widgetAt(pos) is handle:
+                return window
+            # Only intercept the actual caption, never system buttons,
+            # resize borders, or another application's overlapping window.
+            if sys.platform=='win32' and pos.y()<window.mapToGlobal(QPointF(0,0)).y():
+                if caption_at(window,pos):
+                    return window
+        return None
+
+    def route_window_drag(self,actions):
+        """Move our own windows without entering the Windows modal move loop."""
+        result=[]
+        for action in actions:
+            if action.name not in ('drag_down','drag_move','drag_up'):
+                result.append(action)
+                continue
+            if action.name=='drag_up' or action.value is None:
+                if self.window_drag is None: result.append(action)
+                self.window_drag=None
+                continue
+            geo=QApplication.primaryScreen().geometry()
+            x,y=action.value
+            pos=QPointF(geo.x()+x*(geo.width()-1),geo.y()+y*(geo.height()-1)).toPoint()
+            if action.name=='drag_down':
+                window=self.window_at_handle(pos)
+                if window is not None:
+                    self.window_drag=(window,pos,window.frameGeometry().topLeft())
+                    window.raise_()
+            if self.window_drag is None:
+                result.append(action)
+                continue
+            window,start,origin=self.window_drag
+            if action.name=='drag_move' and window.isVisible() and not window.isMinimized():
+                if window.isMaximized():
+                    fraction=(start.x()-origin.x())/max(1,window.width())
+                    offset=start.y()-origin.y()
+                    window.showNormal()
+                    origin=QPointF(start.x()-fraction*window.width(),start.y()-offset).toPoint()
+                    self.window_drag=(window,start,origin)
+                dest=origin+(pos-start)
+                area=QApplication.primaryScreen().availableGeometry()
+                dest.setY(max(area.top(),min(dest.y(),area.bottom()-32)))
+                dest.setX(max(area.left()-window.width()+96,min(dest.x(),area.right()-96)))
+                window.move(dest)
+            result.append(Action('move',action.value))
+        if not self.router.holding_button:
+            self.window_drag=None
+        return result
 
     def run_gesture_dialog(self,dialog):
         # Qt's nested event loop keeps the frame timer running. A press
