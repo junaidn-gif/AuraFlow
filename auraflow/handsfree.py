@@ -60,6 +60,14 @@ class HandsFree:
         poses=[p for p in poses if p is not None]
         def closed(p):
             return p.kind=='fist' or p.folded
+        # The legacy pinch classifier also labels a curled index touching
+        # the thumb as 'point'. Exclude it before BOTH routing paths,
+        # including point-hint recovery in update(). Preserve folded for
+        # the opposite click hand and leave actual fist shortcuts intact.
+        poses=[replace(p,kind='neutral',point_hint=False)
+               if (p.kind=='point' or (p.kind=='neutral' and p.point_hint))
+               and (p.folded or (p.index_extension is not None and not p.index_open))
+               else p for p in poses]
         def pointing(p):
             return p.kind=='point' and not p.folded and p.fingertip is not None
         if self.consumed_fist and any(p.hand==self.consumed_fist and closed(p) for p in poses):
