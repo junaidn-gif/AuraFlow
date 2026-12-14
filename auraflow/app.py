@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.14.2 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.14.3 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.2  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.3  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -223,12 +223,10 @@ class MainWindow(QMainWindow):
                 'last_pause_event':self.last_pause_event,
                 'last_pointer_error':self.last_pointer_error,
                 'metrics':self.diagnostics.summary()}
-        # Pause only after taking the snapshot, so the report describes use.
-        was_paused=self.router.paused
-        self.pause('Dialog')
+        self.release_for_window_transition()
         try:
             path,_=QFileDialog.getSaveFileName(self,'Save local performance report',
-                        'AuraFlow-performance.json','JSON (*.json)')
+                        'AuraFlow-performance.json','JSON (*.json)',options=QFileDialog.Option.DontUseNativeDialog)
             if path:
                 try:
                     Path(path).write_text(json.dumps(report,indent=2),encoding='utf-8')
@@ -236,7 +234,7 @@ class MainWindow(QMainWindow):
                 except OSError as exc:
                     QMessageBox.warning(self,'Performance report',str(exc))
         finally:
-            self.router.paused=was_paused
+            self.release_for_window_transition()
 
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
@@ -279,12 +277,10 @@ class MainWindow(QMainWindow):
         if self.demo or not self.camera_live:
             QMessageBox.information(self,'Cursor calibration','A live camera is required.')
             return
-        was_paused=self.router.paused
-        self.pause('Dialog'); self.settings_open=True
         self.calibration=Calibration()
         dialog=QDialog(self); dialog.setWindowTitle('Cursor calibration'); dialog.resize(440,220)
         box=QVBoxLayout(dialog)
-        text=label('Point with one index finger. Hold still, then follow two movement prompts. Use your normal seated position and comfortable reach. Desktop actions are paused.','status',True)
+        text=label('Point with one index finger. Hold still, then follow two movement prompts. Use your normal seated position and comfortable reach. Keep pointing while measuring. Your other hand can stay open. Close it to click.','status',True)
         box.addWidget(text)
         start=button('Start calibration'); box.addWidget(start)
         apply=button('Apply recommended settings'); apply.setEnabled(False); box.addWidget(apply)
@@ -318,7 +314,7 @@ class MainWindow(QMainWindow):
             dt=min(.2,now-previous); previous=now
             samples=getattr(c,phase)
             if len(samples)==getattr(c,'checked_count',0):
-                text.setText(f'{stage+1}/3 · {prompt}. Paused — point with one hand, using the same hand throughout.')
+                text.setText(f'{stage+1}/3 · {prompt}. Point with the same hand and keep the other hand open or out of view.')
                 return
             c.checked_count=len(samples)
             remaining-=dt
@@ -339,7 +335,7 @@ class MainWindow(QMainWindow):
             except ValueError as exc: text.setText(str(exc))
         start.clicked.connect(begin); timer.timeout.connect(tick); apply.clicked.connect(dialog.accept)
         try:
-            if dialog.exec()==QDialog.DialogCode.Accepted and recommendation:
+            if self.run_gesture_dialog(dialog)==QDialog.DialogCode.Accepted and recommendation:
                 for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
                     if key in recommendation:
                         slider=self.cursor_sliders[key]; slider.blockSignals(True)
@@ -347,8 +343,7 @@ class MainWindow(QMainWindow):
                 self.noise_adaptive.reset()
                 self.apply_cursor_settings()
         finally:
-            timer.stop(); self.calibration=None; self.settings_open=False
-            self.router.reset(); self.router.paused=was_paused
+            timer.stop(); self.calibration=None
 
     def set_fist_thumb_pause(self,enabled):
         self.router.fist_thumb_pause=bool(enabled)
@@ -427,7 +422,6 @@ class MainWindow(QMainWindow):
         self.mini.vision.update()
 
     def open_guide(self):
-        was_paused=self.router.paused; self.pause(); self.settings_open=True
         dialog=QDialog(self); dialog.setWindowTitle('Gesture guide'); dialog.resize(640,570)
         box=QVBoxLayout(dialog); box.setContentsMargins(22,22,22,22)
         box.addWidget(label('All gestures','heading'))
@@ -440,12 +434,9 @@ class MainWindow(QMainWindow):
         scroll.setWidget(content); box.addWidget(scroll)
         box.addWidget(label('Hold two-hand quick actions for 1.2 seconds, then briefly close your hands.','muted',True))
         close=QDialogButtonBox(QDialogButtonBox.StandardButton.Close); close.rejected.connect(dialog.reject); box.addWidget(close)
-        dialog.exec(); self.settings_open=False; self.router.reset(); self.router.paused=was_paused
+        self.run_gesture_dialog(dialog)
 
     def open_hands(self):
-        was_paused=self.router.paused
-        self.pause('Dialog'); self.identity.tracks.clear()
-        self.settings_open=True
         dialog=QDialog(self); dialog.setWindowTitle('My hands · local geometry filter'); dialog.resize(500,360)
         box=QVBoxLayout(dialog)
         box.addWidget(label('Enroll your hands','heading'))
@@ -464,9 +455,8 @@ class MainWindow(QMainWindow):
         forget=button('Forget saved hands'); forget.clicked.connect(self.forget_hands); box.addWidget(forget)
         close=QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(dialog.reject); box.addWidget(close)
-        dialog.exec()
+        self.run_gesture_dialog(dialog)
         self.identity.cancel(); self.enrollment_label=None
-        self.settings_open=False; self.router.reset(); self.router.paused=was_paused
 
     def begin_enrollment(self,hand):
         self.identity.begin(hand)
@@ -678,10 +668,6 @@ class MainWindow(QMainWindow):
         if not self.demo:
             if self.click_mode in ('middle','index'):
                 poses=pointer_contact(poses,self.click_mode=='middle')
-        if self.calibration is not None:
-            valid=[p for p in poses if p is not None]
-            if len(valid)==1: self.calibration.observe(self.preview_pose(valid[0]))
-            return
         if self.identity.pending and not self.demo:
             completed=self.identity.enroll(poses,now)
             if completed:
@@ -689,8 +675,7 @@ class MainWindow(QMainWindow):
             if self.enrollment_label: self.enrollment_label.setText(self.identity.status)
             self.vision.status=self.identity.status
             self.vision.progress=len(self.identity.samples)/60
-            return
-        if self.settings_open: return
+            if not any(p and p.kind=='point' for p in poses): return
         if self.window_release_guard and not self.router.paused:
             visible=[p for p in poses if p is not None]
             # A still-closed pinch must not press again after the native
@@ -700,6 +685,8 @@ class MainWindow(QMainWindow):
                 # The reset router must see an open click hand before rearming.
                 ready=(any(p.kind=='point' and not p.folded for p in visible)
                        and any(p.kind in ('palm','four','three','peace') for p in visible))
+            if QApplication.activeModalWidget() and len(visible)==1 and visible[0].kind=='peace':
+                ready=True
             if visible and not ready:
                 self.feedback.setText('Point and open the other hand to continue' if self.click_mode=='fist' else 'Open pointing hand to continue')
                 return
@@ -721,6 +708,17 @@ class MainWindow(QMainWindow):
             if self.router.paused: self.thumb_tuck.reset()
             poses=self.thumb_tuck.update(poses,now)
         mapped=[self.preview_pose(p) for p in poses]
+        dialog=QApplication.activeModalWidget()
+        if dialog is not None and not self.router.paused:
+            if self.calibration is not None:
+                samples=mapped
+                if self.click_mode=='fist' and len(mapped)==2 and mapped[0].hand!=mapped[1].hand:
+                    samples=[p for p in mapped if p.kind not in ('palm','four')]
+                if len(samples)==1: self.calibration.observe(samples[0])
+            # Avoid latching desktop gestures during dialog navigation.
+            if not any(p.kind=='point' or p.point_hint for p in mapped) and not (
+                    len(mapped)==1 and mapped[0].kind=='peace'):
+                mapped=[]
         if self.smart_precision and not self.router.paused and not self.router.holding_button and len(mapped)==1:
             point=mapped[0]
             if point.kind=='point' and point.ratio>.65 and point.fingertip is not None:
@@ -732,6 +730,8 @@ class MainWindow(QMainWindow):
             actions=self.router.update_fist(mapped,now)
         else:
             actions=self.router.update(mapped,now)
+        if dialog is not None:
+            actions=self.dialog_actions(dialog,actions)
         if self.router.recovered_points>recovered_before: self.diagnostics.pointer_recoveries+=1
         if not self.demo and self.pointer_worker and self.router.holding_button:
             self.pointer_worker.renew_drag()
@@ -762,7 +762,33 @@ class MainWindow(QMainWindow):
         self.pause_btn.setText('Resume' if self.router.paused else 'Pause')
         self.sync_mini()
 
-    settings_open=False
+    def run_gesture_dialog(self,dialog):
+        # Qt's nested event loop keeps the frame timer running. A press
+        # must never carry over from the parent into a new dialog or back.
+        self.release_for_window_transition()
+        try:
+            return dialog.exec()
+        finally:
+            self.release_for_window_transition()
+
+    def dialog_actions(self,dialog,actions):
+        allowed=[]
+        popup=QApplication.activePopupWidget()
+        for action in actions:
+            if action.name in ('move','drag_move','drag_up','toggle_pause'):
+                allowed.append(action)
+            elif action.name in ('click','drag_down','scroll'):
+                if action.name=='scroll':
+                    from PySide6.QtGui import QCursor
+                    pos=QCursor.pos()
+                else:
+                    if action.value is None: continue
+                    geo=QApplication.primaryScreen().geometry()
+                    x,y=action.value
+                    pos=QPointF(geo.x()+x*(geo.width()-1),geo.y()+y*(geo.height()-1)).toPoint()
+                if dialog.frameGeometry().contains(pos) or (popup and popup.frameGeometry().contains(pos)):
+                    allowed.append(action)
+        return allowed
 
     def refresh(self):
         if self.worker:
@@ -822,7 +848,6 @@ class MainWindow(QMainWindow):
         except (ValueError,TypeError): return {}
 
     def open_settings(self):
-        was_paused=self.router.paused; self.pause(); self.settings_open=True
         dialog=QDialog(self); dialog.setWindowTitle('AuraFlow settings'); outer=QVBoxLayout(dialog)
         form=QFormLayout(); outer.addLayout(form)
         smart_box=QCheckBox('Smart precision (recommended)'); smart_box.setChecked(self.settings.value('smart_precision',True,bool)); form.addRow(smart_box)
@@ -905,7 +930,7 @@ class MainWindow(QMainWindow):
         details.addRow(label('If your camera already mirrors its image, use Swap labels.\nCamera opens automatically; there is no app permission prompt.','muted',True))
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); outer.addWidget(buttons)
-        accepted=dialog.exec()==QDialog.DialogCode.Accepted
+        accepted=self.run_gesture_dialog(dialog)==QDialog.DialogCode.Accepted
         if accepted:
             self.settings.setValue('smart_precision',smart_box.isChecked())
             self.verification_enabled=verify.isChecked()
@@ -926,7 +951,6 @@ class MainWindow(QMainWindow):
             manual_index=int(selection.split(':')[1]) if selection.startswith('index:') else 0
             for key,value in [('camera',manual_index),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)
         self.load_tuning()
-        self.settings_open=False; self.router.paused=was_paused; self.router.reset()
         if accepted: self.restart_camera()
 
     def closeEvent(self,event):
