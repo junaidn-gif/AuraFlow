@@ -12,7 +12,7 @@ from PySide6.QtGui import QImage
 from .gestures import analyze, Action
 from .handsfree import hand_label
 from .identity import features
-from .performance import PerformancePolicy, inference_size
+from .performance import PerformancePolicy, native_input
 from .capture import CaptureThread
 from .gpu import adapters, select_devices, DirectMLDetector, label_alignment, faster, model_files
 
@@ -119,11 +119,8 @@ class CameraWorker(QThread):
                         auto_deadline=time.monotonic()+5.0
                         if auto_pending or manual_pending: self.progress.emit('Show one hand · checking CPU/GPU hand labels')
                 work_started=time.monotonic()
-                height,width=frame.shape[:2]
-                self.capture_size=(width,height)
-                iw,ih=inference_size(width,height,self.policy.long_edge)
-                self.processing_size=(iw,ih)
-                work=frame if (iw,ih)==(width,height) else cv2.resize(frame,(iw,ih),interpolation=cv2.INTER_AREA)
+                work,(width,height)=native_input(frame)
+                self.capture_size=self.processing_size=(width,height)
                 inference_rgb=cv2.cvtColor(work,cv2.COLOR_BGR2RGB)
                 stamp=max(last_stamp+1,int(captured_at*1000))
                 last_stamp=stamp
@@ -204,9 +201,7 @@ class CameraWorker(QThread):
                     self.startup_ms=round((time.monotonic()-self.startup_started)*1000,1)
                     self.ready.emit()
                     ready=True
-                # Normalize geometry using original dimensions, not rounded
-                # inference sizes. Display the native camera frame.
-                rgb=inference_rgb if work is frame else cv2.cvtColor(frame,cv2.COLOR_BGR2RGB)
+                rgb=inference_rgb
                 hands, poses = [], []
                 for landmarks, categories, world in zip(result.hand_landmarks, result.handedness, result.hand_world_landmarks):
                     # Inference always uses the original camera image. Mirroring is
@@ -227,11 +222,10 @@ class CameraWorker(QThread):
                     fps=instantaneous if fps==0 else .85*fps+.15*instantaneous
                 previous=now
                 processing_ms=(now-work_started)*1000
-                self.policy.observe(processing_ms/1000,capture_fps if sequence>=15 else self.source_fps)
                 meta=dict(capture_fps=capture_fps,capture_sequence=sequence,
                           capture_overwritten=overwritten,inference_ms=inference_ms,
                           processing_ms=processing_ms,queue_ms=max(0,(work_started-captured_at)*1000),
-                          capture_size=(width,height),processing_size=(iw,ih),
+                          capture_size=(width,height),processing_size=(width,height),
                           backend=self.backend,backend_note=self.backend_note,
                           gpu_roi_frame=int(gpu is not None and gpu.last_roi))
                 packet = (image, hands, poses, fps, captured_at, meta)

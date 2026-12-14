@@ -126,3 +126,9 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
                 if not keep:
                     cap.release()
     return None,None,None
+
+
+def native_input(frame):
+    """Keep all camera pixels and report dimensions in width, height order."""
+    height, width = frame.shape[:2]
+    return frame, (width, height)
