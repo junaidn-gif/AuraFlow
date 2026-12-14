@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QGrid
 from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .camera_devices import discover, resolve
+from .camera_controls import valid_controls
 from .smart_precision import NoiseAdaptive
 from .gpu import adapters, choices
 from .calibration import Calibration, recommend
@@ -92,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.0 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.13.1 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -141,7 +142,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.0  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.1  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -446,6 +447,8 @@ class MainWindow(QMainWindow):
         self.camera_name=device.name if device else f'Camera index {camera_index} (unverified)'
         self.camera_indices=device.indices if device else None
         if device: options['device_indices']=device.indices
+        self.camera_control_key='camera_controls/'+('device_'+device.key if device else f'index_{camera_index}')
+        options['manual_controls']=self.read_camera_controls(self.camera_control_key)
         self.camera=CameraWorker(camera_index,self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),'Camera default','cpu' if smart else self.settings.value('accelerator','cpu',str),options,False if smart else self.settings.value('gpu_roi',False,bool))
         self.camera.progress.connect(self.feedback.setText)
         self.camera.ready.connect(self.camera_ready); self.camera.error.connect(self.camera_error)
@@ -712,12 +715,16 @@ class MainWindow(QMainWindow):
             if not math.isfinite(value): value=default
             setattr(self.router.single,key,max(minimum/scale,min(maximum/scale,value)))
 
+    def read_camera_controls(self,key):
+        try: return valid_controls(json.loads(self.settings.value(key,'{}',str)))
+        except (ValueError,TypeError): return {}
+
     def open_settings(self):
         was_paused=self.router.paused; self.pause(); self.settings_open=True
         dialog=QDialog(self); dialog.setWindowTitle('AuraFlow settings'); outer=QVBoxLayout(dialog)
         form=QFormLayout(); outer.addLayout(form)
         smart_box=QCheckBox('Smart precision (recommended)'); smart_box.setChecked(self.settings.value('smart_precision',True,bool)); form.addRow(smart_box)
-        form.addRow(label('Camera runs with its driver defaults. Smart precision adjusts pointer smoothing and tracking only; no camera benchmark or exposure adjustment.','muted',True))
+        form.addRow(label('Camera uses driver defaults unless you choose manual brightness or exposure. Smart precision adjusts pointer tracking only.','muted',True))
         advanced=QWidget(); details=QFormLayout(advanced)
         advanced_button=button('Advanced settings'); outer.addWidget(advanced_button); outer.addWidget(advanced); advanced.hide()
         advanced_button.clicked.connect(lambda: advanced.setVisible(not advanced.isVisible()))
@@ -749,6 +756,44 @@ class MainWindow(QMainWindow):
         smooth=QDoubleSpinBox(); smooth.setRange(.03,.3); smooth.setSingleStep(.01); smooth.setValue(self.router.single.smooth)
         details.addRow('Closed pinch ratio',low); details.addRow('Open pinch ratio',high); details.addRow('Level smoothing',smooth)
         form.addRow('Camera',camera)
+        # Keep the common camera controls visible without bringing back the optimizer.
+        brightness_enable=QCheckBox('Adjust brightness')
+        brightness=QDoubleSpinBox(); brightness.setRange(-10000,10000); brightness.setDecimals(1); brightness.setSingleStep(5)
+        brightness_row=QHBoxLayout(); brightness_row.addWidget(brightness_enable); brightness_row.addWidget(brightness)
+        form.addRow('Brightness',brightness_row)
+        exposure=QComboBox(); exposure.addItem('Camera default',None)
+        for n in range(-3,-11,-1): exposure.addItem(str(n),n)
+        form.addRow('Exposure',exposure)
+        camera_status=label('','muted',True); form.addRow(camera_status)
+        reset_camera=button('Reset brightness / exposure'); form.addRow(reset_camera)
+        brightness_enable.toggled.connect(brightness.setEnabled)
+        def control_key():
+            selection=camera.currentData()
+            device=resolve(devices,selection)
+            index=int(selection.split(':')[1]) if selection.startswith('index:') else 0
+            return 'camera_controls/'+('device_'+device.key if device else f'index_{index}')
+        def load_camera_controls():
+            key=control_key()
+            values=self.read_camera_controls(key)
+            props=getattr(self.camera,'capture_properties',{}) if self.camera and key==getattr(self,'camera_control_key',None) else {}
+            baseline=props.get('original_controls',{}).get('brightness',props.get('brightness'))
+            brightness.setValue(values.get('brightness',baseline if isinstance(baseline,(int,float)) and math.isfinite(baseline) else 0))
+            brightness_enable.setChecked('brightness' in values)
+            brightness.setEnabled(brightness_enable.isChecked())
+            exposure.setCurrentIndex(max(0,exposure.findData(values.get('exposure'))))
+            message='Driver units vary by camera. Lower brightness or choose a more negative exposure for less blur; add light if too dark.'
+            if props:
+                message=f"Driver reports brightness {props.get('brightness','?')} · exposure {props.get('exposure','?')}. "+message
+                rejected=[k for k,v in props.get('manual_controls',{}).items() if not v.get('matched')]
+                if rejected: message+=' Driver did not confirm: '+', '.join(rejected)+'.'
+            camera_status.setText(message)
+        def reset_camera_controls():
+            brightness_enable.setChecked(False)
+            exposure.setCurrentIndex(0)
+            camera_status.setText('Camera overrides disabled on Save. The previous driver state is restored when supported; this is not a factory reset.')
+        camera.currentIndexChanged.connect(lambda _:load_camera_controls())
+        reset_camera.clicked.connect(reset_camera_controls)
+        load_camera_controls()
         details.addRow(motion_recovery); details.addRow(gpu_roi)
         details.addRow('Processing device',accelerator)
         details.addRow(label('GPU is experimental. Run Enable_GPU.bat first. Show one hand during GPU startup to align labels. Hover over FPS for the active backend.','muted',True))
@@ -771,6 +816,11 @@ class MainWindow(QMainWindow):
             self.identity.tracks.clear()
             selection=camera.currentData()
             self.settings.setValue('camera_device',selection)
+            values={}
+            if brightness_enable.isChecked(): values['brightness']=brightness.value()
+            if exposure.currentData() is not None: values['exposure']=exposure.currentData()
+            if values: self.settings.setValue(control_key(),json.dumps(valid_controls(values)))
+            else: self.settings.remove(control_key())
             manual_index=int(selection.split(':')[1]) if selection.startswith('index:') else 0
             for key,value in [('camera',manual_index),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)
         self.load_tuning()

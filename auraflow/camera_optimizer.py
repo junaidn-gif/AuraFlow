@@ -68,7 +68,7 @@ def negotiated_properties(cv2,cap):
         if not math.isfinite(fps) or fps<=0: fps=None
     except (TypeError,ValueError): fps=None
     result={'driver_fourcc':fourcc,'driver_fps':fps}
-    for key,name in [('exposure','CAP_PROP_EXPOSURE'),('auto_exposure','CAP_PROP_AUTO_EXPOSURE'),('focus','CAP_PROP_FOCUS'),('autofocus','CAP_PROP_AUTOFOCUS')]:
+    for key,name in [('brightness','CAP_PROP_BRIGHTNESS'),('exposure','CAP_PROP_EXPOSURE'),('auto_exposure','CAP_PROP_AUTO_EXPOSURE'),('focus','CAP_PROP_FOCUS'),('autofocus','CAP_PROP_AUTOFOCUS')]:
         try:
             value=float(cap.get(getattr(cv2,name)))
             result[key]=value if math.isfinite(value) else None

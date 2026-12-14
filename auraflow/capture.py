@@ -5,6 +5,7 @@ import time
 from .performance import open_camera
 from .camera_optimizer import optimize, negotiated_properties
 from .camera_cache import open_cached
+from .camera_controls import apply_controls, restore_controls, valid_controls
 
 
 class LatestFrame:
@@ -66,6 +67,7 @@ class CaptureThread(threading.Thread):
 
     def run(self):
         cap=None
+        original_controls={}
         error=None
         try:
             if self.mode=='Optimize (FPS)':
@@ -86,8 +88,17 @@ class CaptureThread(threading.Thread):
                 if not self.stop_event.is_set():
                     error='Cannot read the camera. Check camera permissions, connection and camera index.'
                 return
+            requested=valid_controls(self.options.get('manual_controls')) if self.mode=='Camera default' else {}
+            control_results={}
+            if requested and not self.stop_event.is_set():
+                original_controls,control_results=apply_controls(self.cv2,cap,requested)
+                # Discard the pre-adjustment frame; do not benchmark or change stream format.
+                ok,new_frame=cap.read()
+                if ok and new_frame is not None: frame,stamp=new_frame,time.monotonic()
             self.reported_fps=float(cap.get(self.cv2.CAP_PROP_FPS) or 0)
             self.capture_properties=negotiated_properties(self.cv2,cap)
+            self.capture_properties['manual_controls']=control_results
+            self.capture_properties['original_controls']=original_controls
             try: self.capture_properties['backend']=cap.getBackendName()
             except Exception: pass
             self.mailbox.put(frame,stamp)
@@ -115,6 +126,7 @@ class CaptureThread(threading.Thread):
                             if audit.get('original_value') is not None: cap.set(self.cv2.CAP_PROP_EXPOSURE,audit['original_value'])
                             if audit.get('original_auto') is not None: cap.set(self.cv2.CAP_PROP_AUTO_EXPOSURE,audit['original_auto'])
                     finally:
-                        cap.release()
+                        try: restore_controls(self.cv2,cap,original_controls)
+                        finally: cap.release()
             finally:
                 self.mailbox.finish(error)
