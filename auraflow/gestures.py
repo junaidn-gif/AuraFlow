@@ -58,6 +58,16 @@ class Pose:
     folded: bool = False
 
 
+def preview_motion(pose, rect, screen):
+    """Only the initial cursor anchor follows the preview's position and size."""
+    from dataclasses import replace
+    anchor=preview_to_screen(pose.fingertip,rect,screen)
+    if anchor is None:
+        return pose
+    return replace(pose,screen_fingertip=anchor,motion_tip=pose.fingertip,
+                   screen_palm=pose.palm)
+
+
 def map_motion(pose, anchor, sx, sy):
     from dataclasses import replace
     if anchor is None or sx<=0 or sy<=0:

@@ -19,7 +19,7 @@ from .calibration import Calibration, recommend, adaptive_smoothing
 from .diagnostics import LiveDiagnostics, system_summary
 from . import __version__
 from .handsfree import HandsFree
-from .gestures import Action, analyze, preview_to_screen, map_motion, pointer_contact, ThumbTuck
+from .gestures import Action, analyze, preview_motion, pointer_contact, ThumbTuck
 from .demo import landmarks
 from .identity import HandIdentity
 
@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.14.4 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.14.5 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.4  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.5  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -656,13 +656,9 @@ class MainWindow(QMainWindow):
         rect = view.image_rect(self.vision.image)
         origin = view.mapToGlobal(QPointF(rect.x(), rect.y()))
         geo = screen.geometry()
-        xy = preview_to_screen(pose.fingertip,
-                               (origin.x(), origin.y(), rect.width(), rect.height()),
-                               (geo.x(), geo.y(), geo.width(), geo.height()))
-        # Only the activation anchor follows the mini window. Motion and
-        # calibration always use the main view's scale, independent of position.
-        ref = self.vision.image_rect(self.vision.image)
-        return map_motion(pose,xy,ref.width()/geo.width(),ref.height()/geo.height())
+        return preview_motion(pose,
+                              (origin.x(), origin.y(), rect.width(), rect.height()),
+                              (geo.x(), geo.y(), geo.width(), geo.height()))
 
     def process(self,poses,now):
         if not self.demo:
