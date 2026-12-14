@@ -53,6 +53,7 @@ class Pose:
     motion_tip: tuple | None = None
     middle_ratio: float | None = None
     index_open: bool = False
+    middle_presented: bool = False
 
 
 def map_motion(pose, anchor, sx, sy):
@@ -132,11 +133,17 @@ def analyze(points, width=640, height=480, hand=""):
     point_hint = (index_straight and "out" not in others and
                   others.count("in") >= 2)
     palm = tuple(sum(points[i][axis] for i in (0, 5, 9, 13, 17)) / 5 for axis in (0, 1))
+    # Measure lift along the hand, not the camera's vertical axis. A thumb
+    # resting on the folded fingers can have zero tip distance for seconds.
+    lift = sum((pts[12][i]-pts[9][i])*(pts[9][i]-pts[0][i])
+               for i in (0,1)) / (palm_len*palm_len)
+    presented = (lift > .08 and distance(12,9) > .22*palm_len
+                 and distance(12,16) > .30*palm_len)
     # Keep the knuckle reference for non-cursor gestures (zoom and scroll).
     return Pose(kind, ratio, tuple(points[5][:2]), palm, hand,
                 fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len,
                 point_hint=point_hint, middle_ratio=distance(4,12)/palm_len,
-                index_open=index_straight)
+                index_open=index_straight, middle_presented=presented)
 
 
 def pointer_contact(poses, middle):
@@ -152,6 +159,9 @@ def pointer_contact(poses, middle):
         return poses if p.ratio>.55 else [replace(p,kind='neutral',point_hint=False)]
     if not p.index_open or p.ratio<.38:
         return [replace(p,kind='neutral',point_hint=False)]
+    if not p.middle_presented:
+        # Resting contact means free movement, including release after a drag.
+        return [replace(p,ratio=1.0)]
     return [replace(p,ratio=p.middle_ratio)]
 
 

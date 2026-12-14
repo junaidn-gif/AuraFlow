@@ -56,7 +56,7 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Keep your index extended and touch thumb to middle fingertip to press. Move while touching to drag, then separate to release. Change the click finger in Cursor settings.'),
+GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Keep your index extended and lift your middle fingertip clear of the folded fingers before touching it to your thumb to press. Move while touching to drag, then separate to release. Change the click finger in Cursor settings.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.5 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.13.6 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.middle_click=self.settings.value('thumb_middle_click',True,bool)
@@ -143,7 +143,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.5  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.6  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -232,7 +232,7 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. Keep pointing. Touch thumb to middle fingertip to press, hold and move to drag, separate to release.','muted',True))
+        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. Keep pointing. Lift the middle fingertip away from your palm and touch it to your thumb to press, hold and move to drag, separate to release.','muted',True))
         self.cursor_reanchor_box=QCheckBox('Reset pointer to fingertip on each new point')
         self.cursor_reanchor_box.setChecked(self.router.single.cursor_reanchor)
         self.cursor_reanchor_box.toggled.connect(self.set_cursor_reanchor)

@@ -5,7 +5,7 @@ from auraflow.handsfree import HandsFree
 
 
 class PointerContactTests(unittest.TestCase):
-    p=Pose('point',.9,hand='Right',fingertip=(.5,.5),middle_ratio=.85,index_open=True)
+    p=Pose('point',.9,hand='Right',fingertip=(.5,.5),middle_ratio=.85,index_open=True,middle_presented=True)
 
     def test_anchor_and_motion(self):
         for anchor in [(.4,.4),(.73,.65)]:
@@ -48,7 +48,35 @@ class PointerContactTests(unittest.TestCase):
             points[i]=(.5,.35)
             points[i+2]=(.5,.56)
         p=analyze(points,1000,1000)
-        self.assertAlmostEqual(pointer_contact([p],True)[0].ratio,.1)
+        self.assertAlmostEqual(p.middle_ratio,.1)
+        self.assertFalse(p.middle_presented)
+        self.assertGreater(pointer_contact([p],True)[0].ratio,.65)
+        # A raised, bent middle finger can touch the thumb deliberately.
+        points[12]=(.41,.45)
+        points[4]=(.41,.48)
+        for sign in (1,-1):
+            q=analyze([(.5+sign*(x-.5),y) for x,y in points],1000,1000)
+            self.assertTrue(q.middle_presented)
+            self.assertAlmostEqual(pointer_contact([q],True)[0].ratio,.1)
+
+    def test_resting_contact_keeps_moving_after_open_point(self):
+        router=HandsFree(drag_enabled=True)
+        events=[]
+        for i in range(60):
+            p=replace(self.p,middle_ratio=.8 if i<15 else .02,
+                      middle_presented=i<15,fingertip=(.3+i*.005,.5))
+            events.extend(router.update(pointer_contact([p],True),i/30))
+        self.assertFalse(any(a.name in ('click','drag_down') for a in events))
+        self.assertGreater(events[-1].value[0],.5)
+
+    def test_folding_after_press_releases(self):
+        router=HandsFree(drag_enabled=True)
+        events=[]
+        for i in range(40):
+            p=replace(self.p,middle_ratio=.85 if i<12 else .08,middle_presented=i<25)
+            events.extend(router.update(pointer_contact([p],True),i/30))
+        self.assertEqual([a.name for a in events if a.name.startswith('drag')],
+                         ['drag_down','drag_up'])
 
     def test_mini_resize_keeps_scale(self):
         import os
