@@ -14,7 +14,7 @@ from .workers import CameraWorker, ControlWorker
 from .camera_devices import discover, resolve
 from .camera_controls import valid_controls
 from .smart_precision import NoiseAdaptive
-from .display_size import primary_size
+from .display_size import primary_size, sensitivity_scale
 from .gpu import adapters, choices
 from .calibration import Calibration, recommend, adaptive_smoothing
 from .diagnostics import LiveDiagnostics, system_summary
@@ -26,7 +26,7 @@ from .identity import HandIdentity
 
 CURSOR_CONTROLS = (
     # key, label, slider minimum, maximum, scale, default
-    ('cursor_gain', 'Sensitivity', 50, 500, 100, 1.0),
+    ('cursor_gain', 'Sensitivity multiplier', 50, 500, 100, 1.0),
     ('cursor_gain_x', 'Horizontal gain', 50, 200, 100, 1.0),
     ('cursor_gain_y', 'Vertical gain', 50, 200, 100, 1.0),
     ('cursor_offset_x', 'Horizontal offset', -50, 50, 100, 0.0),
@@ -115,7 +115,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.16.0 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.16.1 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -270,13 +270,13 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('Reset starts at the fingertip, or at screen centre with physical mapping. The first enabled screen sets the reference. Point with either index finger. Show the other hand open, close it to press and open it to release. Keep pointing to drag.','muted',True))
+        card.box.addWidget(label('Reset starts at the fingertip, or at screen centre with physical mapping. Automatic sensitivity uses a fixed physical screen reference; adjust the multiplier to taste. Point with either index finger. Show the other hand open, close it to press and open it to release. Keep pointing to drag.','muted',True))
         self.cursor_reanchor_box=QCheckBox('Reset pointer to fingertip on each new point')
         self.cursor_reanchor_box.setChecked(self.router.single.cursor_reanchor)
         self.cursor_reanchor_box.toggled.connect(self.set_cursor_reanchor)
         card.box.addWidget(self.cursor_reanchor_box)
-        self.physical_box=QCheckBox('Use physical display size')
-        self.physical_box.setChecked(self.settings.value('physical_display',False,bool))
+        self.physical_box=QCheckBox('Automatic screen-size sensitivity')
+        self.physical_box.setChecked(self.settings.value('physical_display',True,bool))
         self.physical_box.toggled.connect(self.set_physical_display)
         card.box.addWidget(self.physical_box)
         detect=button('Detect primary display')
@@ -285,7 +285,7 @@ class MainWindow(QMainWindow):
         self.display_info=label('Detect the screen to see its width and height.','muted',True)
         card.box.addWidget(self.display_info)
         self.display_mm=None
-        if self.physical_box.isChecked(): self.detect_display()
+        self.detect_display()
         click_box=QComboBox()
         for title,mode in [('Click: Other hand fist','fist'),('Click: Thumb tuck','tuck'),('Click: Thumb + middle','middle'),('Click: Thumb + index','index')]:
             click_box.addItem(title,mode)
@@ -386,8 +386,11 @@ class MainWindow(QMainWindow):
                         slider=self.cursor_sliders[key]; slider.blockSignals(True)
                         slider.setValue(round(recommendation[key]*scale)); slider.blockSignals(False)
                 if self.physical_box.isChecked() and self.display_mm:
-                    self.settings.setValue('physical_reference_mm','%d,%d'%self.display_mm)
-                    self.detect_display()
+                    # Calibration measures effective gain on this display; convert to manual multipliers.
+                    sx,sy=self.router.single.display_scale or (1.,1.)
+                    for key,factor in [('cursor_gain_x',sx),('cursor_gain_y',sy)]:
+                        slider=self.cursor_sliders[key]; slider.blockSignals(True)
+                        slider.setValue(round(slider.value()/factor)); slider.blockSignals(False)
                 self.palm_reference=self.calibration.reference()
                 if self.palm_key:
                     self.settings.setValue(self.palm_key,self.palm_reference)
@@ -423,15 +426,10 @@ class MainWindow(QMainWindow):
             w,h=size
             message=f'{w/10:g} × {h/10:g} cm · Centre ({w/20:g}, {h/20:g}) cm'
             if enabled:
-                ref=self.settings.value('physical_reference_mm','',str)
-                try:
-                    rw,rh=map(int,ref.split(','))
-                    if not (50<=rw<=4000 and 50<=rh<=4000): raise ValueError
-                except (ValueError,TypeError):
-                    rw,rh=w,h
-                    self.settings.setValue('physical_reference_mm',f'{w},{h}')
-                engine.display_scale=(rw/w,rh/h)
-                message+=f' · Reference {rw/10:g} × {rh/10:g} cm'
+                engine.display_scale=sensitivity_scale(size)
+                if engine.display_scale:
+                    sx,sy=engine.display_scale
+                    message+=f' · Auto gain {sx:.2f}× / {sy:.2f}× · 1.00× manual = baseline'
         else:
             message='Physical dimensions unavailable. Using standard cursor mapping.'
         self.cursor_reanchor_box.setText('Start each new point at screen centre' if enabled else
@@ -469,8 +467,9 @@ class MainWindow(QMainWindow):
         # on disk writes for each individual slider movement.
 
     def reset_cursor_settings(self):
-        self.physical_box.setChecked(False)
+        self.physical_box.setChecked(True)
         self.settings.remove('physical_reference_mm')
+        self.detect_display()
         self.palm_reference=self.router.single.palm_reference=0.
         if self.palm_key: self.settings.remove(self.palm_key)
         self.cursor_reanchor_box.setChecked(True)

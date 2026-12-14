@@ -63,3 +63,14 @@ def primary_size():
         return (w,h) if abs((w/h)/(x/y)-1)<.15 else None
     except (OSError,ValueError,StopIteration,TypeError):
         return None
+
+
+# Fixed ergonomic baseline: approximately a 17.3-inch 16:9 laptop display.
+REFERENCE_MM=(382,215)
+
+def sensitivity_scale(size):
+    """Normalized displacement for constant physical travel; resolution cancels."""
+    if size is None: return None
+    w,h=size
+    if not (50<=w<=4000 and 50<=h<=4000): return None
+    return tuple(max(.1,min(5.,ref/actual)) for ref,actual in zip(REFERENCE_MM,(w,h)))
