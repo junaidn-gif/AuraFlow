@@ -20,7 +20,9 @@ def cache_record(audit):
     selected=audit['selected']
     exposure=audit.get('exposure_optimization') or {}
     return {'selected':selected,'auto_value':exposure.get('selected'),
-            'exposure_trials':exposure.get('trials',[]),'trials':audit.get('trials',[])}
+            'exposure_trials':exposure.get('trials',[]),'trials':audit.get('trials',[]),
+            'search_mode':audit.get('search_mode'),'attempted_profiles':audit.get('attempted_profiles'),
+            'available_profiles':audit.get('available_profiles')}
 
 
 def valid_record(record, options, windows):
@@ -78,7 +80,9 @@ def open_cached(cv2,index,record,options,windows,cancelled=lambda:False,clock=ti
             brightness,contrast=exposure_quality(frame)
             if not (40<=brightness<=210 and contrast>=18): return None,None,None,None
         audit={'selected':selected,'trials':record.get('trials',[]),'manual_exposure':options.get('exposure'),
-               'exposure_optimization':exposure_audit,'startup_source':'cached','cache_validation':metrics}
+               'exposure_optimization':exposure_audit,'startup_source':'cached','cache_validation':metrics,
+               'search_mode':record.get('search_mode'),'attempted_profiles':record.get('attempted_profiles'),
+               'available_profiles':record.get('available_profiles')}
         keep=True
         return cap,frame,time.monotonic(),audit
     except Exception:

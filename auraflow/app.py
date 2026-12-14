@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.11.1 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.11.2 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -141,7 +141,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.11.1  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.11.2  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -450,8 +450,11 @@ class MainWindow(QMainWindow):
         identity=device.key if device else [camera_index,topology_key(devices)]
         mode=self.settings.value('performance','Auto',str)
         self.camera_cache_key=cache_key(camera_index,options,identity) if mode=='Optimize (FPS)' else None
+        thorough=bool(getattr(self,'full_camera_search_once',False))
+        self.full_camera_search_once=False
+        options['thorough']=thorough
         cached=None
-        if self.camera_cache_key:
+        if self.camera_cache_key and not thorough:
             try: cached=json.loads(self.settings.value(self.camera_cache_key,'null',str))
             except (TypeError,ValueError): pass
         self.camera=CameraWorker(camera_index,self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),mode,self.settings.value('accelerator','auto',str),options,self.settings.value('gpu_roi',False,bool),cached)
@@ -762,8 +765,9 @@ class MainWindow(QMainWindow):
         form.addRow('Optimizer backend',camera_backend); form.addRow('Optimizer format',camera_format)
         form.addRow(auto_exposure); form.addRow(motion_exposure); form.addRow(motion_recovery); form.addRow(manual_exposure); form.addRow('Exposure value (optimizer)',exposure_value)
         form.addRow(gpu_roi)
-        form.addRow(label('Optimize (FPS) saves the fastest profile locally. Next launch checks it briefly instead of repeating all benchmarks. Keep normal exposure unless testing in good light.','muted',True))
+        form.addRow(label('Optimize (FPS) uses a quick search and saves a verified profile. It stops after finding stable HD at about 30 FPS or better. Full search tests all modes and takes longer. Keep normal exposure unless testing in good light.','muted',True))
         reoptimize=QCheckBox('Re-optimize camera on Save (ignore saved profile)'); form.addRow(reoptimize)
+        full_search=QCheckBox('Full camera search on Save (slower)'); form.addRow(full_search)
         form.addRow('Processing device',accelerator)
         form.addRow(label('GPU is experimental. Run Enable_GPU.bat first. Show one hand during GPU startup to align labels. Hover over FPS for the active backend.','muted',True))
         form.addRow('Display',display); form.addRow(mirror); form.addRow(swap)
@@ -793,7 +797,8 @@ class MainWindow(QMainWindow):
             self.settings.setValue('camera_device',selection)
             manual_index=int(selection.split(':')[1]) if selection.startswith('index:') else 0
             for key,value in [('camera',manual_index),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)
-        if accepted and reoptimize.isChecked():
+        if accepted and (reoptimize.isChecked() or full_search.isChecked()):
+            self.full_camera_search_once=full_search.isChecked() and performance.currentText()=='Optimize (FPS)'
             options=dict(backend=camera_backend.currentText(),compression=camera_format.currentText(),
                          exposure=exposure_value.value() if manual_exposure.isChecked() else None,
                          auto_exposure=auto_exposure.isChecked(),motion_exposure=motion_exposure.isChecked())

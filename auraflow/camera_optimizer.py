@@ -43,6 +43,19 @@ def rank(record):
             record['width']*record['height'],record['fps'])
 
 
+def quick_enough(record):
+    """A usable HD stream at approximately 30 FPS or better.
+
+    This is a stopping threshold, not proof of the globally fastest mode.
+    """
+    return (record['width']>=1280 and record['height']>=720 and
+            record['fps']>=28 and record['gap_p95_ms']<=55)
+
+
+def profile_group(trial):
+    return trial.width,trial.height,trial.fps
+
+
 def negotiated_properties(cv2,cap):
     try:
         code=int(cap.get(cv2.CAP_PROP_FOURCC))
@@ -151,7 +164,7 @@ def optimize_exposure(cv2,cap,cancelled,clock,motion=False):
 
 def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
              exposure=None,auto_exposure=False,cancelled=lambda:False,progress=lambda text:None,
-             clock=time.perf_counter,device_indices=None,motion_exposure=False):
+             clock=time.perf_counter,device_indices=None,motion_exposure=False,thorough=False):
     """Measure real read cadence; release each probe before opening the next.
 
     Return a freshly opened winning handle, first frame, timestamp and audit.
@@ -163,9 +176,16 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
     options=trials(backend,compression,windows,device_indices)
     records=[]
     winners=[]
+    attempted=0
     for i,trial in enumerate(options):
         if cancelled(): break
-        progress(f'Optimizing camera {i+1}/{len(options)} · {trial.backend} · {trial.fourcc} · {trial.width}×{trial.height}/{trial.fps}')
+        if not thorough and winners:
+            # Compare both available Windows backends for the same requested
+            # mode before stopping at a good result. 720p60 is tried first.
+            if i and profile_group(trial)!=profile_group(options[i-1]) and any(quick_enough(r) for r,_ in winners):
+                break
+        attempted+=1
+        progress(f'{"Full" if thorough else "Quick"} camera search {i+1}/{len(options)} · {trial.backend} · {trial.fourcc} · {trial.width}×{trial.height}/{trial.fps}')
         cap=None
         try:
             cap=cv2.VideoCapture(backend_index(index,trial.backend,device_indices),names[trial.backend])
@@ -174,9 +194,9 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
             stamps=[]
             start=clock()
             width=height=0
-            warmup=8
+            warmup=8 if thorough else 5
             failures=0
-            while not cancelled() and clock()-start<3.5 and len(stamps)<45:
+            while not cancelled() and clock()-start<(3.5 if thorough else 2.5) and len(stamps)<(45 if thorough else 20):
                 ok,frame=cap.read()
                 stamp=clock()
                 if not ok or frame is None:
@@ -225,7 +245,8 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
             actual=measure(stamps)
             if not cancelled() and frame is not None and actual and actual['fps']>=record['fps']*.80 and frame.shape[:2]==(record['height'],record['width']):
                 keep=True
-                return cap,frame,time.monotonic(),{'selected':record,'trials':records,'manual_exposure':exposure,'exposure_optimization':exposure_audit,'reopen_validation':actual}
+                return cap,frame,time.monotonic(),{'selected':record,'trials':records,'manual_exposure':exposure,'exposure_optimization':exposure_audit,'reopen_validation':actual,
+                    'search_mode':'full' if thorough else 'quick','attempted_profiles':attempted,'available_profiles':len(options)}
         except Exception:
             continue
         finally:
@@ -236,4 +257,8 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
                         if audit.get('original_value') is not None: cap.set(cv2.CAP_PROP_EXPOSURE,audit['original_value'])
                         if audit.get('original_auto') is not None: cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,audit['original_auto'])
                 finally: cap.release()
-    return None,None,None,{'selected':None,'trials':records,'manual_exposure':exposure}
+    if not thorough and attempted<len(options) and not cancelled():
+        progress('Quick profile could not reopen · trying full search')
+        return optimize(cv2,index,windows,backend,compression,exposure,auto_exposure,cancelled,progress,clock,device_indices,motion_exposure,thorough=True)
+    return None,None,None,{'selected':None,'trials':records,'manual_exposure':exposure,
+        'search_mode':'full' if thorough else 'quick','attempted_profiles':attempted,'available_profiles':len(options)}
