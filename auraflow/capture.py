@@ -82,7 +82,7 @@ class CaptureThread(threading.Thread):
                         self.optimization['startup_source']='benchmark'
             if cap is None and not self.stop_event.is_set():
                 cap,frame,stamp=open_camera(self.cv2,self.index,self.mode,self.windows,self.stop_event.is_set,
-                    device_indices=self.options.get('device_indices'),preferred_backend=self.options.get('backend','Auto'),
+                    prefer_hd=self.options.get('prefer_hd',False),device_indices=self.options.get('device_indices'),preferred_backend=self.options.get('backend','Auto'),
                     compression=self.options.get('compression','Auto'),exposure=self.options.get('exposure'))
             if cap is None:
                 if not self.stop_event.is_set():

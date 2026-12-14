@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.1 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.13.2 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -142,7 +142,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.1  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.2  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -430,7 +430,7 @@ class MainWindow(QMainWindow):
         self.diagnostics=LiveDiagnostics()
         self.noise_adaptive.reset()
         self.active_backend=None
-        options={}
+        options={'prefer_hd':True}
         smart=self.settings.value('smart_precision',True,bool)
         camera_index=self.settings.value('camera',0,int)
         selection=self.settings.value('camera_device','auto' if camera_index==0 else f'index:{camera_index}',str)
@@ -567,7 +567,7 @@ class MainWindow(QMainWindow):
                         self.router.reset(); self.identity.tracks.clear(); self.invalidate_controls()
                         self.ready_at=now+.5
                     self.active_backend=backend
-                    self.telemetry.setText(f'Cam {capture_fps:.0f} · Track {fps:.0f} FPS · {cw}×{ch} · {iw}×{ih}')
+                    self.telemetry.setText(f'Cam {capture_fps:.0f} · Track {fps:.0f} FPS · {cw}×{ch} · {iw}×{ih}' + (' · Fallback' if cw<1920 or ch<1080 else ''))
                     self.telemetry.setToolTip(getattr(self,'camera_name','Camera')+'\n'+backend+'\n'+meta.get('backend_note',''))
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
@@ -724,7 +724,7 @@ class MainWindow(QMainWindow):
         dialog=QDialog(self); dialog.setWindowTitle('AuraFlow settings'); outer=QVBoxLayout(dialog)
         form=QFormLayout(); outer.addLayout(form)
         smart_box=QCheckBox('Smart precision (recommended)'); smart_box.setChecked(self.settings.value('smart_precision',True,bool)); form.addRow(smart_box)
-        form.addRow(label('Camera uses driver defaults unless you choose manual brightness or exposure. Smart precision adjusts pointer tracking only.','muted',True))
+        form.addRow(label('Camera requests 1080p at 30 FPS, then 720p or driver default if unavailable. Smart precision adjusts pointer tracking only.','muted',True))
         advanced=QWidget(); details=QFormLayout(advanced)
         advanced_button=button('Advanced settings'); outer.addWidget(advanced_button); outer.addWidget(advanced); advanced.hide()
         advanced_button.clicked.connect(lambda: advanced.setVisible(not advanced.isVisible()))

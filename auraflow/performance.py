@@ -77,7 +77,7 @@ def camera_attempts(mode):
     return tuple(dict.fromkeys((preferred,(640,480,30),None)))
 
 
-def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_indices=None, preferred_backend='Auto', compression='Auto', exposure=None):
+def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_indices=None, preferred_backend='Auto', compression='Auto', exposure=None, prefer_hd=False):
     """Return a working capture plus its first frame and acquisition timestamp.
 
     Driver properties are only requests; a successful read is the criterion.
@@ -94,7 +94,13 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
     else:
         backends=[('DirectShow',cv2.CAP_DSHOW),('Media Foundation',cv2.CAP_MSMF)] if windows else [('Default',cv2.CAP_ANY)]
         backends=[(name,api) for name,api in backends if (device_indices is None or name in device_indices) and (preferred_backend=='Auto' or name==preferred_backend)]
-    for requested in camera_attempts(mode):
+    hd=prefer_hd and mode=='Camera default'
+    if hd and device_indices is not None:
+        backends.sort(key=lambda pair: pair[0]!='DirectShow')
+    attempts=camera_attempts(mode)
+    if hd:
+        attempts=((1920,1080,30),(1280,720,30),None)
+    for requested in attempts:
         for name,backend in backends:
             if cancelled():
                 return None,None,None
@@ -105,7 +111,7 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
                     continue
                 if requested is not None:
                     width,height,fps=requested
-                    if compression in ('MJPG','YUY2') or fps>30 or width>=1920:
+                    if hd or compression in ('MJPG','YUY2') or fps>30 or width>=1920:
                         cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*(compression if compression in ('MJPG','YUY2') else 'MJPG')))
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH,width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)
@@ -120,8 +126,14 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
                         return None,None,None
                     ok,frame=cap.read()
                     if ok and frame is not None:
+                        # A driver can accept set() but still return VGA.
+                        if hd and requested and frame.shape[:2]!=(height,width):
+                            continue
                         keep=True
                         return cap,frame,time.monotonic()
+            except getattr(cv2,'error',RuntimeError):
+                if not hd or requested is None:
+                    raise
             finally:
                 if not keep:
                     cap.release()
