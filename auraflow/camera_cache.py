@@ -9,7 +9,7 @@ from .camera_devices import backend_index
 
 def cache_key(index,options,identity=None):
     # Change schema version when capture negotiation changes incompatibly.
-    relevant={k:options.get(k) for k in ('backend','compression','exposure','auto_exposure','motion_exposure')}
+    relevant={k:options.get(k) for k in ('backend','compression','exposure','auto_exposure','motion_exposure','precision')}
     payload=json.dumps([2,index if identity is None else identity,relevant],sort_keys=True,separators=(',',':'))
     return 'camera_profiles/v2/'+hashlib.sha256(payload.encode()).hexdigest()[:24]
 

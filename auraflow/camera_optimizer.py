@@ -4,6 +4,7 @@ import math
 import time
 from statistics import median
 from .camera_devices import backend_index
+from .smart_precision import precision_rank
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,7 @@ def optimize_exposure(cv2,cap,cancelled,clock,motion=False):
 
 def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
              exposure=None,auto_exposure=False,cancelled=lambda:False,progress=lambda text:None,
-             clock=time.perf_counter,device_indices=None,motion_exposure=False,thorough=False):
+             clock=time.perf_counter,device_indices=None,motion_exposure=False,thorough=False,precision=False):
     """Measure real read cadence; release each probe before opening the next.
 
     Return a freshly opened winning handle, first frame, timestamp and audit.
@@ -174,6 +175,11 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
     if windows:
         names.update({'DirectShow':cv2.CAP_DSHOW,'Media Foundation':cv2.CAP_MSMF})
     options=trials(backend,compression,windows,device_indices)
+    if precision:
+        # Try the common USB webcam's compressed 720p30 first; avoid
+        # wasting time requesting 60 FPS or uncompressed Full HD initially.
+        priority={(1280,720,30):0,(1280,720,60):1,(1920,1080,30):2,(640,480,30):3,(640,480,60):4,(1920,1080,60):5}
+        options.sort(key=lambda t:(priority[profile_group(t)],t.fourcc!='MJPG',t.backend!='Media Foundation'))
     records=[]
     winners=[]
     attempted=0
@@ -220,7 +226,7 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
             continue
         finally:
             if cap is not None: cap.release()
-    for record,trial in sorted(winners,key=lambda item:rank(item[0]),reverse=True):
+    for record,trial in sorted(winners,key=lambda item:(precision_rank if precision else rank)(item[0]),reverse=True):
         if cancelled(): break
         cap=None
         keep=False
@@ -259,6 +265,6 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
                 finally: cap.release()
     if not thorough and attempted<len(options) and not cancelled():
         progress('Quick profile could not reopen · trying full search')
-        return optimize(cv2,index,windows,backend,compression,exposure,auto_exposure,cancelled,progress,clock,device_indices,motion_exposure,thorough=True)
+        return optimize(cv2,index,windows,backend,compression,exposure,auto_exposure,cancelled,progress,clock,device_indices,motion_exposure,thorough=True,precision=precision)
     return None,None,None,{'selected':None,'trials':records,'manual_exposure':exposure,
         'search_mode':'full' if thorough else 'quick','attempted_profiles':attempted,'available_profiles':len(options)}
