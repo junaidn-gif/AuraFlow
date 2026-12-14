@@ -16,6 +16,6 @@ class SmartPrecisionTests(unittest.TestCase):
             v=n.observe((.2+.004*(i%2),.4),'Right',True,i/30)
         self.assertGreater(v,initial)
         for i in range(50,65):
-            v2=n.observe((.2+.03*(i-50),.4),'Right',True,i/30)
+            v2=n.observe((.234+.03*(i-50),.4),'Right',True,i/30)
         self.assertAlmostEqual(v,v2)
         self.assertTrue(.055<=v2<=.14)

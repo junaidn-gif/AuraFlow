@@ -3,6 +3,7 @@ import math
 
 
 CAMERA_PROFILES = {
+    'Camera default': None,
     'Auto': (1280,720,60),
     'Optimize (FPS)': (640,480,30),
     'Low': (640,480,30),
@@ -30,7 +31,7 @@ class PerformancePolicy:
     def __init__(self, mode='Auto'):
         self.mode=mode if mode in CAMERA_PROFILES else 'Auto'
         self.levels=(480,640,960,1280,1920) if self.mode=='Full HD (1080p)' else (480,640,960,1280)
-        self.index={'Low':0,'Balanced':1,'High':3,'Auto':2,'Optimize (FPS)':1,'Full HD (1080p)':3}[self.mode]
+        self.index={'Low':0,'Balanced':1,'High':3,'Auto':2,'Optimize (FPS)':1,'Full HD (1080p)':3,'Camera default':1}[self.mode]
         self.cost=None
         self.count=0
         self.slow=0
@@ -45,7 +46,7 @@ class PerformancePolicy:
             return
         self.cost=seconds if self.cost is None else .90*self.cost+.10*seconds
         self.count+=1
-        if self.mode not in ('Auto','Optimize (FPS)','Full HD (1080p)') or self.count<20:
+        if self.mode not in ('Auto','Optimize (FPS)','Full HD (1080p)','Camera default') or self.count<20:
             return
         # If the driver reports 60 FPS but inference cannot keep up, avoid
         # queuing frames. Slow webcams can use their extra time for detail.
@@ -70,6 +71,7 @@ def camera_attempts(mode):
     FOURCC/FPS setting in-place is unreliable on some webcam drivers.
     """
     preferred=profile(mode)
+    if mode=='Camera default': return (None,)
     if mode=='Full HD (1080p)':
         return (preferred,(1920,1080,30),(1280,720,60),(640,480,30),None)
     return tuple(dict.fromkeys((preferred,(640,480,30),None)))
@@ -82,7 +84,12 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
     Never retain an unsuccessful camera handle.
     """
     import time
-    if device_indices is None and preferred_backend=='Auto':
+    if mode=='Camera default':
+        # Prefer the Windows default API for a manual index. Named devices
+        # must use their own enumerated backend index, never a guessed one.
+        backends=[('Default',cv2.CAP_ANY)] if device_indices is None else [('Media Foundation',cv2.CAP_MSMF),('DirectShow',cv2.CAP_DSHOW)]
+        if device_indices is not None: backends=[(name,api) for name,api in backends if name in device_indices]
+    elif device_indices is None and preferred_backend=='Auto':
         backends=[('DirectShow',cv2.CAP_DSHOW),('Default',cv2.CAP_ANY)] if windows else [('Default',cv2.CAP_ANY)]
     else:
         backends=[('DirectShow',cv2.CAP_DSHOW),('Media Foundation',cv2.CAP_MSMF)] if windows else [('Default',cv2.CAP_ANY)]
@@ -103,10 +110,11 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH,width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)
                     cap.set(cv2.CAP_PROP_FPS,fps)
-                if exposure is not None:
-                    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,0)
-                    cap.set(cv2.CAP_PROP_EXPOSURE,exposure)
-                cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
+                if mode!='Camera default':
+                    if exposure is not None:
+                        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,0)
+                        cap.set(cv2.CAP_PROP_EXPOSURE,exposure)
+                    cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
                 for _ in range(3):
                     if cancelled():
                         return None,None,None

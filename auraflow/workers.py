@@ -59,8 +59,8 @@ class CameraWorker(QThread):
         capture, detector = None, None
         try:
             import cv2
-            # A validated cached profile can open in parallel with model initialization.
-            if self.policy.mode=='Optimize (FPS)' and self.cached_camera is not None and not self.isInterruptionRequested():
+            # Open the untouched camera stream in parallel with model initialization.
+            if (self.policy.mode=='Camera default' or (self.policy.mode=='Optimize (FPS)' and self.cached_camera is not None)) and not self.isInterruptionRequested():
                 capture=CaptureThread(cv2,self.camera,self.policy.mode,sys.platform=='win32',self.camera_options,self.progress.emit,self.cached_camera)
                 capture.start()
             import mediapipe as mp
