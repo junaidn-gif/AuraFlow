@@ -241,6 +241,7 @@ class GestureEngine:
         self.mode, self.low, self.high = mode, low, high
         self.smooth, self.hold = smooth, hold
         self.fist_mute = True
+        self.display_scale = None
         self.cursor_gain = 1.0
         self.palm_reference = 0.
         self.cursor_gain_x = 1.0
@@ -290,12 +291,18 @@ class GestureEngine:
             return pose.screen_fingertip
         return pose.fingertip if pose.fingertip is not None else pose.pointer
 
+    def movement_gain(self):
+        sx,sy=self.display_scale or (1.,1.)
+        base=self.distance.gain*self.cursor_gain
+        return base*self.cursor_gain_x*sx, base*self.cursor_gain_y*sy
+
     def cursor_raw_target(self, pose):
         x, y = self.cursor_point(pose)
         ox, oy = self.cursor_origin if self.cursor_origin is not None else (x, y)
         bx, by = self.cursor_base if self.cursor_base is not None else (ox, oy)
-        return (bx + (x - ox) * self.distance.gain * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x,
-                by + (y - oy) * self.distance.gain * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y)
+        gx,gy=self.movement_gain()
+        return (bx + (x - ox) * gx + self.cursor_offset_x,
+                by + (y - oy) * gy + self.cursor_offset_y)
 
     def cursor_target(self, pose):
         """Amplify displacement about the initial on-screen fingertip."""
@@ -551,9 +558,11 @@ class GestureEngine:
                     # A new open pointing session can begin at the current
                     # fingertip rather than the previously commanded cursor.
                     # Hidden previews retain desktop-relative continuity.
-                    reanchor = self.cursor_reanchor and using_preview
+                    reanchor = self.cursor_reanchor and (using_preview or self.display_scale is not None)
                     resume = None if reanchor else self.resume_position()
-                    if pose.motion_tip is not None and resume is None:
+                    if self.display_scale is not None and resume is None:
+                        self.cursor_base=(.5,.5)
+                    elif pose.motion_tip is not None and resume is None:
                         self.cursor_base = pose.screen_fingertip
                     if resume is not None:
                         self.cursor_base = (resume[0] - self.cursor_offset_x,
@@ -579,8 +588,7 @@ class GestureEngine:
                 else:
                     tau = self.smooth if self.cursor_smooth is None else self.cursor_smooth
                     self.cursor = self.precision_filter.update(self.cursor, target,
-                                                self.distance.gain * self.cursor_gain * self.cursor_gain_x,
-                                                self.distance.gain * self.cursor_gain * self.cursor_gain_y, dt, tau)
+                                                *self.movement_gain(), dt, tau)
                 self.remember_cursor(self.cursor)
                 return [Action("move", self.cursor)]
             elif kind == "peace":

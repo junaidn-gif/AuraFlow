@@ -14,6 +14,7 @@ from .workers import CameraWorker, ControlWorker
 from .camera_devices import discover, resolve
 from .camera_controls import valid_controls
 from .smart_precision import NoiseAdaptive
+from .display_size import primary_size
 from .gpu import adapters, choices
 from .calibration import Calibration, recommend, adaptive_smoothing
 from .diagnostics import LiveDiagnostics, system_summary
@@ -56,14 +57,16 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · opposite fist → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Show your other hand open, then close it into a fist to press. Move the pointing finger to drag. Open the fist to release. One-hand options are in Cursor settings.'),
+GUIDE=[('01 / PRECISION','Point → move · opposite fist → click / drag','Use either index fingertip, one hand at a time. Reset starts at the fingertip or at screen centre with physical mapping. Disable reset to resume from the current cursor. Show your other hand open, then close it into a fist to press. Move the pointing finger to drag. Open the fist to release. One-hand options are in Cursor settings.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
-       ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
+       ('03 / PLAYBACK','Left fist (0.8 s) → play / pause','Right fist (0.7 s) → mute / unmute. Use one hand only. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
-       ('05 / SPATIAL ZOOM','Pinch with both hands','Spread apart to zoom in; bring together to zoom out. Two fists reset.'),
-       ('06 / QUICK ACTIONS','Two V signs → screenshot','Two open palms → show desktop. In fist-click mode, left thumbs-up resumes. Use Pause or Ctrl+Alt+P to pause. Gesture pausing is optional in Cursor settings.'),
+       ('05 / SPATIAL ZOOM','Pinch with both hands','Spread apart to zoom in; bring together to zoom out. Hold two fists for 0.9 s to reset.'),
+       ('06 / QUICK ACTIONS','Two V signs → screenshot','Two open palms → show desktop. In fist-click mode, a left thumbs-up for 0.9 s resumes. Use Pause or Ctrl+Alt+P to pause. Gesture pausing is optional in Cursor settings.'),
        ('07 / APPS','Four fingers → desktop apps','Keep all four fingers up and tuck your thumb across your palm. Swipe right for Alt+Tab or left for Alt+Shift+Tab. Briefly close your hand to repeat.'),
-       ('08 / CLOSE','Middle finger only → close app','Tuck thumb and other fingers. Hold one hand steady for 1.2 seconds to send Alt+F4 to the focused window. Save prompts are not dismissed.')]
+       ('08 / CLOSE','Middle finger only → close app','Tuck thumb and other fingers. Hold one hand steady for 1.2 seconds to send Alt+F4 to the focused window. Save prompts are not dismissed.'),
+       ('09 / WINDOW','Move AuraFlow or Mini Camera','Point at the title bar or the AuraFlow or Mini Camera label. Hold the opposite fist, move your pointing finger, then reopen the fist.'),
+       ('10 / OPTIONAL CLICKS','Choose one in Cursor settings','Thumb tuck: point with your thumb out, fold it across the palm, then extend it. Pinch: touch thumb to index, or lift the middle fingertip away from the palm and touch it to the thumb. Hold and move to drag, separate to release.')]
 
 
 def caption_at(window,pos):
@@ -112,7 +115,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.15.1 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.16.0 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -241,6 +244,8 @@ class MainWindow(QMainWindow):
                 'smart_precision':self.smart_precision,
                 'distance_compensation':bool(self.router.single.palm_reference),
                 'distance_gain':self.router.single.distance.gain,
+                'primary_display_mm':self.display_mm,
+                'physical_display_scale':self.router.single.display_scale,
                 'camera_worker_startup_ms':getattr(self.camera,'startup_ms',None) if self.camera else None,
                 'camera_device_name':getattr(self,'camera_name',None),
                 'camera_backend_indices':getattr(self,'camera_indices',None),
@@ -265,11 +270,22 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. Point with either index finger. Show the other hand open, close it to press and open it to release. Keep pointing to drag.','muted',True))
+        card.box.addWidget(label('Reset starts at the fingertip, or at screen centre with physical mapping. The first enabled screen sets the reference. Point with either index finger. Show the other hand open, close it to press and open it to release. Keep pointing to drag.','muted',True))
         self.cursor_reanchor_box=QCheckBox('Reset pointer to fingertip on each new point')
         self.cursor_reanchor_box.setChecked(self.router.single.cursor_reanchor)
         self.cursor_reanchor_box.toggled.connect(self.set_cursor_reanchor)
         card.box.addWidget(self.cursor_reanchor_box)
+        self.physical_box=QCheckBox('Use physical display size')
+        self.physical_box.setChecked(self.settings.value('physical_display',False,bool))
+        self.physical_box.toggled.connect(self.set_physical_display)
+        card.box.addWidget(self.physical_box)
+        detect=button('Detect primary display')
+        detect.clicked.connect(self.detect_display)
+        card.box.addWidget(detect)
+        self.display_info=label('Detect the screen to see its width and height.','muted',True)
+        card.box.addWidget(self.display_info)
+        self.display_mm=None
+        if self.physical_box.isChecked(): self.detect_display()
         click_box=QComboBox()
         for title,mode in [('Click: Other hand fist','fist'),('Click: Thumb tuck','tuck'),('Click: Thumb + middle','middle'),('Click: Thumb + index','index')]:
             click_box.addItem(title,mode)
@@ -369,6 +385,9 @@ class MainWindow(QMainWindow):
                     if key in recommendation:
                         slider=self.cursor_sliders[key]; slider.blockSignals(True)
                         slider.setValue(round(recommendation[key]*scale)); slider.blockSignals(False)
+                if self.physical_box.isChecked() and self.display_mm:
+                    self.settings.setValue('physical_reference_mm','%d,%d'%self.display_mm)
+                    self.detect_display()
                 self.palm_reference=self.calibration.reference()
                 if self.palm_key:
                     self.settings.setValue(self.palm_key,self.palm_reference)
@@ -388,6 +407,38 @@ class MainWindow(QMainWindow):
         self.settings.setValue('pointer_click_mode_v2',mode)
         self.router.reset()
         self.invalidate_controls()
+
+    def set_physical_display(self,enabled):
+        self.settings.setValue('physical_display',bool(enabled))
+        self.detect_display()
+
+    def detect_display(self):
+        size=primary_size()
+        self.display_mm=size
+        engine=self.router.single
+        old=engine.display_scale
+        enabled=self.physical_box.isChecked() and size is not None
+        engine.display_scale=None
+        if size:
+            w,h=size
+            message=f'{w/10:g} × {h/10:g} cm · Centre ({w/20:g}, {h/20:g}) cm'
+            if enabled:
+                ref=self.settings.value('physical_reference_mm','',str)
+                try:
+                    rw,rh=map(int,ref.split(','))
+                    if not (50<=rw<=4000 and 50<=rh<=4000): raise ValueError
+                except (ValueError,TypeError):
+                    rw,rh=w,h
+                    self.settings.setValue('physical_reference_mm',f'{w},{h}')
+                engine.display_scale=(rw/w,rh/h)
+                message+=f' · Reference {rw/10:g} × {rh/10:g} cm'
+        else:
+            message='Physical dimensions unavailable. Using standard cursor mapping.'
+        self.cursor_reanchor_box.setText('Start each new point at screen centre' if enabled else
+                                         'Reset pointer to fingertip on each new point')
+        self.display_info.setText(message)
+        if old!=engine.display_scale:
+            engine.freeze_cursor()
 
     def set_cursor_reanchor(self,enabled):
         self.router.single.cursor_reanchor=bool(enabled)
@@ -418,6 +469,8 @@ class MainWindow(QMainWindow):
         # on disk writes for each individual slider movement.
 
     def reset_cursor_settings(self):
+        self.physical_box.setChecked(False)
+        self.settings.remove('physical_reference_mm')
         self.palm_reference=self.router.single.palm_reference=0.
         if self.palm_key: self.settings.remove(self.palm_key)
         self.cursor_reanchor_box.setChecked(True)
@@ -883,6 +936,8 @@ class MainWindow(QMainWindow):
         return allowed
 
     def refresh(self):
+        if self.physical_box.isChecked() and not self.router.holding_button:
+            self.detect_display()
         if self.worker:
             self.worker.submit(Action('read_audio')); self.worker.submit(Action('read_display'),self.settings.value('display',0,int))
 
