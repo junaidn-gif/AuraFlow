@@ -19,7 +19,7 @@ from .calibration import Calibration, recommend, adaptive_smoothing
 from .diagnostics import LiveDiagnostics, system_summary
 from . import __version__
 from .handsfree import HandsFree
-from .gestures import Action, analyze, preview_to_screen
+from .gestures import Action, analyze, preview_to_screen, map_motion, pointer_contact
 from .demo import landmarks
 from .identity import HandIdentity
 
@@ -56,7 +56,7 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Pinch to press, move while pinched to drag, open to release.'),
+GUIDE=[('01 / PRECISION','Point → move · pinch → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Keep your index extended and touch thumb to middle fingertip to press. Move while touching to drag, then separate to release. Change the click finger in Cursor settings.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -93,9 +93,10 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.4 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.13.5 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
+        self.middle_click=self.settings.value('thumb_middle_click',True,bool)
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
         self.verification_enabled=self.settings.value('verify_hands',True,bool)
         threshold=self.settings.value('hand_threshold',.10,float)
@@ -142,7 +143,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.4  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.5  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -231,11 +232,15 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. Pinch release keeps the current cursor. When minimized, movement resumes from the desktop cursor. Changes save automatically.','muted',True))
+        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. Keep pointing. Touch thumb to middle fingertip to press, hold and move to drag, separate to release.','muted',True))
         self.cursor_reanchor_box=QCheckBox('Reset pointer to fingertip on each new point')
         self.cursor_reanchor_box.setChecked(self.router.single.cursor_reanchor)
         self.cursor_reanchor_box.toggled.connect(self.set_cursor_reanchor)
         card.box.addWidget(self.cursor_reanchor_box)
+        click_box=QCheckBox('Click with thumb + middle finger (off uses index)')
+        click_box.setChecked(self.middle_click)
+        click_box.toggled.connect(self.set_middle_click)
+        card.box.addWidget(click_box)
         self.cursor_sliders={}; self.cursor_readouts={}
         self.cursor_advanced=QWidget(); advanced_box=QVBoxLayout(self.cursor_advanced); advanced_box.setContentsMargins(0,0,0,0)
         advanced_toggle=button('Fine-tune cursor (advanced)'); advanced_toggle.clicked.connect(lambda: self.cursor_advanced.setVisible(not self.cursor_advanced.isVisible())); card.box.addWidget(advanced_toggle)
@@ -329,6 +334,12 @@ class MainWindow(QMainWindow):
         finally:
             timer.stop(); self.calibration=None; self.settings_open=False
             self.router.reset(); self.router.paused=was_paused
+
+    def set_middle_click(self,enabled):
+        self.middle_click=bool(enabled)
+        self.settings.setValue('thumb_middle_click',self.middle_click)
+        self.router.reset()
+        self.invalidate_controls()
 
     def set_cursor_reanchor(self,enabled):
         self.router.single.cursor_reanchor=bool(enabled)
@@ -628,12 +639,14 @@ class MainWindow(QMainWindow):
         xy = preview_to_screen(pose.fingertip,
                                (origin.x(), origin.y(), rect.width(), rect.height()),
                                (geo.x(), geo.y(), geo.width(), geo.height()))
-        palm = preview_to_screen(pose.palm,
-                                 (origin.x(), origin.y(), rect.width(), rect.height()),
-                                 (geo.x(), geo.y(), geo.width(), geo.height()))
-        return replace(pose, screen_fingertip=xy, screen_palm=palm)
+        # Only the activation anchor follows the mini window. Motion and
+        # calibration always use the main view's scale, independent of position.
+        ref = self.vision.image_rect(self.vision.image)
+        return map_motion(pose,xy,ref.width()/geo.width(),ref.height()/geo.height())
 
     def process(self,poses,now):
+        if not self.demo:
+            poses=pointer_contact(poses,self.middle_click)
         if self.calibration is not None:
             valid=[p for p in poses if p is not None]
             if len(valid)==1: self.calibration.observe(self.preview_pose(valid[0]))
@@ -671,7 +684,7 @@ class MainWindow(QMainWindow):
         if self.smart_precision and not self.router.paused and self.router.drag is None and len(mapped)==1:
             point=mapped[0]
             if point.kind=='point' and point.ratio>.65 and point.fingertip is not None:
-                xy=point.screen_fingertip or point.fingertip
+                xy=point.motion_tip or point.screen_fingertip or point.fingertip
                 live=self.noise_adaptive.observe(xy,point.hand,point.screen_fingertip is not None,now)
                 self.router.single.cursor_smooth=adaptive_smoothing(self.cursor_sliders['cursor_smooth'].value()/1000,live)
         recovered_before=self.router.recovered_points

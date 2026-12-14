@@ -50,6 +50,19 @@ class Pose:
     index_extension: float | None = None
     screen_palm: tuple | None = None
     point_hint: bool = False  # Borderline geometry, usable only in an established pointing session.
+    motion_tip: tuple | None = None
+    middle_ratio: float | None = None
+    index_open: bool = False
+
+
+def map_motion(pose, anchor, sx, sy):
+    from dataclasses import replace
+    if anchor is None or sx<=0 or sy<=0:
+        return pose
+    def project(p):
+        return (.5+(p[0]-.5)*sx, .5+(p[1]-.5)*sy)
+    return replace(pose, screen_fingertip=anchor, motion_tip=project(pose.fingertip),
+                   screen_palm=project(pose.palm))
 
 
 @dataclass(frozen=True)
@@ -122,7 +135,24 @@ def analyze(points, width=640, height=480, hand=""):
     # Keep the knuckle reference for non-cursor gestures (zoom and scroll).
     return Pose(kind, ratio, tuple(points[5][:2]), palm, hand,
                 fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len,
-                point_hint=point_hint)
+                point_hint=point_hint, middle_ratio=distance(4,12)/palm_len,
+                index_open=index_straight)
+
+
+def pointer_contact(poses, middle):
+    """Change only the one-hand pointer signal, preserving zoom and levels."""
+    from dataclasses import replace
+    if not middle or len(poses)!=1 or poses[0] is None:
+        return poses
+    p=poses[0]
+    if p.kind!='point' and not (p.kind=='neutral' and p.point_hint):
+        return poses
+    if p.middle_ratio is None:
+        # Legacy samples can show an open hand, but cannot initiate a press.
+        return poses if p.ratio>.55 else [replace(p,kind='neutral',point_hint=False)]
+    if not p.index_open or p.ratio<.38:
+        return [replace(p,kind='neutral',point_hint=False)]
+    return [replace(p,ratio=p.middle_ratio)]
 
 
 class GestureEngine:
@@ -171,6 +201,8 @@ class GestureEngine:
 
     @staticmethod
     def cursor_point(pose):
+        if pose.motion_tip is not None:
+            return pose.motion_tip
         if pose.screen_fingertip is not None:
             return pose.screen_fingertip
         return pose.fingertip if pose.fingertip is not None else pose.pointer
@@ -436,6 +468,8 @@ class GestureEngine:
                     # Hidden previews retain desktop-relative continuity.
                     reanchor = self.cursor_reanchor and using_preview
                     resume = None if reanchor else self.resume_position()
+                    if pose.motion_tip is not None and resume is None:
+                        self.cursor_base = pose.screen_fingertip
                     if resume is not None:
                         self.cursor_base = (resume[0] - self.cursor_offset_x,
                                             resume[1] - self.cursor_offset_y)

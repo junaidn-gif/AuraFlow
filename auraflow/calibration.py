@@ -50,7 +50,7 @@ class Calibration:
     def observe(self,pose):
         if self.phase not in ('steady','sweep','vertical') or pose.kind!='point' or pose.ratio<=.55: return
         source=pose.screen_fingertip is not None
-        xy=pose.screen_fingertip if source else pose.fingertip
+        xy=pose.motion_tip or (pose.screen_fingertip if source else pose.fingertip)
         if xy is None or not all(math.isfinite(v) and 0<=v<=1 for v in xy): return
         if self.hand is None: self.hand=pose.hand; self.source=source
         if pose.hand!=self.hand or source!=self.source: return
