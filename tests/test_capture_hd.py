@@ -22,6 +22,13 @@ class CaptureHD(unittest.TestCase):
             call(cv.CAP_PROP_FRAME_HEIGHT, 1080), call(cv.CAP_PROP_FPS, 30)])
         return cv, cams, frame
 
+    def test_dshow_reasserts_mjpg_after_fps(self):
+        cv, cams, _ = self.run_camera([(1920, 1080)])
+        self.assertEqual(cams[0].set.call_args_list[-2:], [
+            call(cv.CAP_PROP_FPS, 30),
+            call(cv.CAP_PROP_FOURCC, cv.VideoWriter_fourcc.return_value)])
+        cv.VideoWriter_fourcc.assert_called_with(*'MJPG')
+
     def test_retry_on_silent_vga(self):
         cv, cams, frame = self.run_camera([(640, 480), (1920, 1080)])
         self.assertEqual(cv.VideoCapture.call_args_list,

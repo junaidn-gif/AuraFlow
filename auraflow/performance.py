@@ -116,6 +116,10 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH,width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)
                     cap.set(cv2.CAP_PROP_FPS,fps)
+                    # DirectShow can reopen the stream when FPS changes.
+                    # Reassert compression after the final format change.
+                    if hd and compression!='YUY2' and (name=='DirectShow' or name=='Default'):
+                        cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*'MJPG'))
                 if mode!='Camera default':
                     if exposure is not None:
                         cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,0)

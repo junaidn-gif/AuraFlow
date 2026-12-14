@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.2 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.13.3 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -142,7 +142,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.2  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.3  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -567,7 +567,8 @@ class MainWindow(QMainWindow):
                         self.router.reset(); self.identity.tracks.clear(); self.invalidate_controls()
                         self.ready_at=now+.5
                     self.active_backend=backend
-                    self.telemetry.setText(f'Cam {capture_fps:.0f} · Track {fps:.0f} FPS · {cw}×{ch} · {iw}×{ih}' + (' · Fallback' if cw<1920 or ch<1080 else ''))
+                    codec=getattr(self.camera,'capture_properties',{}).get('driver_fourcc') or '?'
+                    self.telemetry.setText(f'Cam {capture_fps:.0f} · Track {fps:.0f} FPS · {codec} · {cw}×{ch} · {iw}×{ih}' + (' · Fallback' if cw<1920 or ch<1080 else ''))
                     self.telemetry.setToolTip(getattr(self,'camera_name','Camera')+'\n'+backend+'\n'+meta.get('backend_note',''))
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
