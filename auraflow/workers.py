@@ -39,6 +39,7 @@ class CameraWorker(QThread):
         self.cached_camera=cached_camera
         self.startup_started=time.monotonic()
         self.startup_ms=None
+        self.capture_properties={}
         self.optimization=None
         self.backend='CPU (MediaPipe)'
         self.backend_note=''
@@ -113,6 +114,7 @@ class CameraWorker(QThread):
                 if not ready:
                     self.source_fps=capture.reported_fps
                     self.optimization=capture.optimization
+                    self.capture_properties=capture.capture_properties
                     if auto_deadline is None:
                         auto_deadline=time.monotonic()+5.0
                         if auto_pending or manual_pending: self.progress.emit('Show one hand · checking CPU/GPU hand labels')

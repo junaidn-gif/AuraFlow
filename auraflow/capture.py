@@ -3,7 +3,7 @@ from collections import deque
 import threading
 import time
 from .performance import open_camera
-from .camera_optimizer import optimize
+from .camera_optimizer import optimize, negotiated_properties
 from .camera_cache import open_cached
 
 
@@ -58,6 +58,7 @@ class CaptureThread(threading.Thread):
         self.progress=progress
         self.optimization=None
         self.cached=cached
+        self.capture_properties={}
 
     def stop(self):
         self.stop_event.set()
@@ -78,12 +79,17 @@ class CaptureThread(threading.Thread):
                     if self.optimization is not None:
                         self.optimization['startup_source']='benchmark'
             if cap is None and not self.stop_event.is_set():
-                cap,frame,stamp=open_camera(self.cv2,self.index,self.mode,self.windows,self.stop_event.is_set)
+                cap,frame,stamp=open_camera(self.cv2,self.index,self.mode,self.windows,self.stop_event.is_set,
+                    device_indices=self.options.get('device_indices'),preferred_backend=self.options.get('backend','Auto'),
+                    compression=self.options.get('compression','Auto'),exposure=self.options.get('exposure'))
             if cap is None:
                 if not self.stop_event.is_set():
                     error='Cannot read the camera. Check camera permissions, connection and camera index.'
                 return
             self.reported_fps=float(cap.get(self.cv2.CAP_PROP_FPS) or 0)
+            self.capture_properties=negotiated_properties(self.cv2,cap)
+            try: self.capture_properties['backend']=cap.getBackendName()
+            except Exception: pass
             self.mailbox.put(frame,stamp)
             failures=0
             while not self.stop_event.is_set():

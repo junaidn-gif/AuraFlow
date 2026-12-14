@@ -13,6 +13,7 @@ from .widgets import Card, VisionView, LevelMeter, label, button
 from .workers import CameraWorker, ControlWorker
 from .performance import CAMERA_PROFILES
 from .camera_cache import cache_key, cache_record
+from .camera_devices import discover, resolve, topology_key
 from .gpu import adapters, choices
 from .calibration import Calibration, recommend
 from .diagnostics import LiveDiagnostics, system_summary
@@ -92,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.10.0 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.11.0 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -140,7 +141,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.10.0  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.11.0  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -205,6 +206,9 @@ class MainWindow(QMainWindow):
                 'backend_note':getattr(self.camera,'backend_note','') if self.camera else '',
                 'camera_optimization':getattr(self.camera,'optimization',None) if self.camera else None,
                 'camera_worker_startup_ms':getattr(self.camera,'startup_ms',None) if self.camera else None,
+                'camera_device_name':getattr(self,'camera_name',None),
+                'camera_backend_indices':getattr(self,'camera_indices',None),
+                'capture_properties':getattr(self.camera,'capture_properties',{}) if self.camera else {},
                 'demo':self.demo,'hand_verification_enabled':self.verification_enabled,
                 'metrics':self.diagnostics.summary()}
         # Pause only after taking the snapshot, so the report describes use.
@@ -424,8 +428,27 @@ class MainWindow(QMainWindow):
                      exposure=self.settings.value('exposure_value',-5,int) if self.settings.value('manual_exposure',False,bool) else None,
                      auto_exposure=self.settings.value('auto_exposure_optimize',False,bool))
         camera_index=self.settings.value('camera',0,int)
+        selection=self.settings.value('camera_device','auto' if camera_index==0 else f'index:{camera_index}',str)
+        devices=discover()
+        device=resolve(devices,selection)
+        if selection.startswith('device:') and device is None:
+            self.camera_error('Selected camera not found. Reconnect it or choose another in Settings.')
+            return
+        if selection=='auto' and len(devices)>1 and device is None:
+            self.camera_error('Multiple cameras detected. Choose your webcam by name in Settings.')
+            return
+        if selection.startswith('index:'):
+            camera_index=int(selection.split(':')[1])
+        self.camera_name=device.name if device else f'Camera index {camera_index} (unverified)'
+        self.camera_indices=device.indices if device else None
+        if device:
+            options['device_indices']=device.indices
+            if options['backend']!='Auto' and options['backend'] not in device.indices:
+                self.camera_error('Selected camera is unavailable on that backend. Choose Auto in Settings.')
+                return
+        identity=device.key if device else [camera_index,topology_key(devices)]
         mode=self.settings.value('performance','Auto',str)
-        self.camera_cache_key=cache_key(camera_index,options) if mode=='Optimize (FPS)' else None
+        self.camera_cache_key=cache_key(camera_index,options,identity) if mode=='Optimize (FPS)' else None
         cached=None
         if self.camera_cache_key:
             try: cached=json.loads(self.settings.value(self.camera_cache_key,'null',str))
@@ -553,7 +576,7 @@ class MainWindow(QMainWindow):
                         self.ready_at=now+.5
                     self.active_backend=backend
                     self.telemetry.setText(f'Cam {capture_fps:.0f} · Track {fps:.0f} FPS · {cw}×{ch} · {iw}×{ih}')
-                    self.telemetry.setToolTip(backend+'\n'+meta.get('backend_note',''))
+                    self.telemetry.setToolTip(getattr(self,'camera_name','Camera')+'\n'+backend+'\n'+meta.get('backend_note',''))
                     if self.ready_at and now<self.ready_at:
                         self.feedback.setText('Ready in '+str(math.ceil(self.ready_at-now))+'…')
                     else:
@@ -693,7 +716,16 @@ class MainWindow(QMainWindow):
     def open_settings(self):
         was_paused=self.router.paused; self.pause(); self.settings_open=True
         dialog=QDialog(self); dialog.setWindowTitle('AuraFlow settings'); form=QFormLayout(dialog)
-        camera=QSpinBox(); camera.setRange(0,9); camera.setValue(self.settings.value('camera',0,int))
+        camera=QComboBox(); camera.addItem('Auto (prefer one detected Logitech camera)','auto')
+        devices=discover()
+        for device in devices:
+            suffix=', '.join(f'{name} #{index}' for name,index in device.indices.items())
+            camera.addItem(f'{device.name} ({suffix})','device:'+device.key)
+        for n in range(10): camera.addItem(f'Manual camera index {n}',f'index:{n}')
+        old_index=self.settings.value('camera',0,int)
+        selection=self.settings.value('camera_device','auto' if old_index==0 else f'index:{old_index}',str)
+        if camera.findData(selection)<0: camera.addItem('Disconnected selected camera',selection)
+        camera.setCurrentIndex(max(0,camera.findData(selection)))
         display=QSpinBox(); display.setRange(0,9); display.setValue(self.settings.value('display',0,int))
         performance=QComboBox(); performance.addItems(list(CAMERA_PROFILES))
         selected=self.settings.value('performance','Auto',str)
@@ -749,12 +781,17 @@ class MainWindow(QMainWindow):
             self.settings.setValue('exposure_value',exposure_value.value())
             self.settings.setValue('hand_threshold',self.identity.threshold)
             self.identity.tracks.clear()
-            for key,value in [('camera',camera.value()),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)
+            selection=camera.currentData()
+            self.settings.setValue('camera_device',selection)
+            manual_index=int(selection.split(':')[1]) if selection.startswith('index:') else 0
+            for key,value in [('camera',manual_index),('display',display.value()),('mirror',mirror.isChecked()),('swap_hands',swap.isChecked()),('low',low.value()),('high',max(low.value()+.25,high.value())),('smooth',smooth.value())]: self.settings.setValue(key,value)
         if accepted and reoptimize.isChecked():
             options=dict(backend=camera_backend.currentText(),compression=camera_format.currentText(),
                          exposure=exposure_value.value() if manual_exposure.isChecked() else None,
                          auto_exposure=auto_exposure.isChecked())
-            self.settings.remove(cache_key(camera.value(),options))
+            device=resolve(devices,camera.currentData())
+            identity=device.key if device else [manual_index,topology_key(devices)]
+            self.settings.remove(cache_key(manual_index,options,identity))
         self.load_tuning()
         self.settings_open=False; self.router.paused=was_paused; self.router.reset()
         if accepted: self.restart_camera()

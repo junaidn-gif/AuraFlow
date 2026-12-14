@@ -4,13 +4,14 @@ import json
 import math
 import time
 from .camera_optimizer import CameraTrial, trials, configure, measure, exposure_quality
+from .camera_devices import backend_index
 
 
-def cache_key(index,options):
+def cache_key(index,options,identity=None):
     # Change schema version when capture negotiation changes incompatibly.
     relevant={k:options.get(k) for k in ('backend','compression','exposure','auto_exposure')}
-    payload=json.dumps([1,index,relevant],sort_keys=True,separators=(',',':'))
-    return 'camera_profiles/v1/'+hashlib.sha256(payload.encode()).hexdigest()[:24]
+    payload=json.dumps([2,index if identity is None else identity,relevant],sort_keys=True,separators=(',',':'))
+    return 'camera_profiles/v2/'+hashlib.sha256(payload.encode()).hexdigest()[:24]
 
 
 def cache_record(audit):
@@ -26,7 +27,7 @@ def valid_record(record, options, windows):
     try:
         selected=record['selected']
         trial=CameraTrial(**selected['request'])
-        if trial not in trials(options.get('backend','Auto'),options.get('compression','Auto'),windows):
+        if trial not in trials(options.get('backend','Auto'),options.get('compression','Auto'),windows,options.get('device_indices')):
             return False
         width,height,fps=selected['width'],selected['height'],selected['fps']
         if not (320<=width<=1920 and 240<=height<=1080 and math.isfinite(fps) and 5<=fps<=120):
@@ -39,7 +40,7 @@ def valid_record(record, options, windows):
         return False
 
 
-def open_cached(cv2,index,record,options,windows,cancelled=lambda:False,clock=time.monotonic):
+def open_cached(cv2,index,record,options,windows,cancelled=lambda:False,clock=time.perf_counter):
     """One short live check; if it fails, caller performs normal optimization."""
     if cancelled() or not valid_record(record,options,windows):
         return None,None,None,None
@@ -48,7 +49,7 @@ def open_cached(cv2,index,record,options,windows,cancelled=lambda:False,clock=ti
     if windows: names.update({'DirectShow':cv2.CAP_DSHOW,'Media Foundation':cv2.CAP_MSMF})
     cap=None; keep=False; exposure_audit=None
     try:
-        cap=cv2.VideoCapture(index,names[trial.backend])
+        cap=cv2.VideoCapture(backend_index(index,trial.backend,options.get('device_indices')),names[trial.backend])
         if not cap.isOpened(): return None,None,None,None
         configure(cv2,cap,trial,options.get('exposure'))
         value=record.get('auto_value')
@@ -78,7 +79,7 @@ def open_cached(cv2,index,record,options,windows,cancelled=lambda:False,clock=ti
         audit={'selected':selected,'trials':record.get('trials',[]),'manual_exposure':options.get('exposure'),
                'exposure_optimization':exposure_audit,'startup_source':'cached','cache_validation':metrics}
         keep=True
-        return cap,frame,stamps[-1],audit
+        return cap,frame,time.monotonic(),audit
     except Exception:
         return None,None,None,None
     finally:

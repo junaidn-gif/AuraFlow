@@ -3,6 +3,7 @@ from dataclasses import dataclass, asdict
 import math
 import time
 from statistics import median
+from .camera_devices import backend_index
 
 
 @dataclass(frozen=True)
@@ -14,13 +15,15 @@ class CameraTrial:
     fourcc: str
 
 
-def trials(backend='Auto', compression='Auto', windows=True):
+def trials(backend='Auto', compression='Auto', windows=True, device_indices=None):
     backends=['DirectShow','Media Foundation'] if windows else ['Default']
     if backend in backends:
         backends=[backend]
     formats=['MJPG','YUY2'] if compression=='Auto' else [compression]
-    # Favor common modes, then test higher throughput / detail. No 4K.
-    profiles=[(640,480,30),(640,480,60),(1280,720,30),(1280,720,60)]
+    if device_indices is not None:
+        backends=[b for b in backends if b in device_indices]
+    # Include native Full HD and high-FPS HD for USB webcams.
+    profiles=[(1280,720,60),(1280,720,30),(1920,1080,30),(1920,1080,60),(640,480,30),(640,480,60)]
     return [CameraTrial(b,w,h,f,fmt) for w,h,f in profiles for b in backends
             for fmt in formats if fmt!='YUY2' or f==30]
 
@@ -38,6 +41,19 @@ def rank(record):
     # The primary goal is genuinely delivered frames, not driver advertised FPS.
     return (round(record['fps']/2),-round(record['gap_p95_ms']/5),
             record['width']*record['height'],record['fps'])
+
+
+def negotiated_properties(cv2,cap):
+    try:
+        code=int(cap.get(cv2.CAP_PROP_FOURCC))
+        fourcc=''.join(chr((code>>(8*i))&255) for i in range(4))
+        if not all(32<=ord(c)<=126 for c in fourcc): fourcc=None
+    except (TypeError,ValueError,OverflowError): fourcc=None
+    try:
+        fps=float(cap.get(cv2.CAP_PROP_FPS))
+        if not math.isfinite(fps) or fps<=0: fps=None
+    except (TypeError,ValueError): fps=None
+    return {'driver_fourcc':fourcc,'driver_fps':fps}
 
 
 def configure(cv2,cap,trial,exposure=None):
@@ -62,6 +78,7 @@ def exposure_quality(frame):
 
 def acceptable_exposure(candidate, baseline):
     return (candidate['fps']>=baseline['fps']*1.12 and
+            40<=candidate['brightness']<=210 and
             candidate['brightness']>=max(40,baseline['brightness']*.65) and
             candidate['contrast']>=max(18,baseline['contrast']*.55) and
             candidate['gap_p95_ms']<=baseline['gap_p95_ms']*1.10)
@@ -115,7 +132,7 @@ def optimize_exposure(cv2,cap,cancelled,clock):
 
 def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
              exposure=None,auto_exposure=False,cancelled=lambda:False,progress=lambda text:None,
-             clock=time.monotonic):
+             clock=time.perf_counter,device_indices=None):
     """Measure real read cadence; release each probe before opening the next.
 
     Return a freshly opened winning handle, first frame, timestamp and audit.
@@ -124,7 +141,7 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
     names={'Default':cv2.CAP_ANY}
     if windows:
         names.update({'DirectShow':cv2.CAP_DSHOW,'Media Foundation':cv2.CAP_MSMF})
-    options=trials(backend,compression,windows)
+    options=trials(backend,compression,windows,device_indices)
     records=[]
     winners=[]
     for i,trial in enumerate(options):
@@ -132,15 +149,15 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
         progress(f'Optimizing camera {i+1}/{len(options)} · {trial.backend} · {trial.fourcc} · {trial.width}×{trial.height}/{trial.fps}')
         cap=None
         try:
-            cap=cv2.VideoCapture(index,names[trial.backend])
+            cap=cv2.VideoCapture(backend_index(index,trial.backend,device_indices),names[trial.backend])
             if not cap.isOpened(): continue
             configure(cv2,cap,trial,exposure)
             stamps=[]
             start=clock()
             width=height=0
-            warmup=4
+            warmup=8
             failures=0
-            while not cancelled() and clock()-start<2.5 and len(stamps)<32:
+            while not cancelled() and clock()-start<3.5 and len(stamps)<45:
                 ok,frame=cap.read()
                 stamp=clock()
                 if not ok or frame is None:
@@ -155,6 +172,7 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
             metrics=measure(stamps)
             if metrics is None: continue
             record=dict(request=asdict(trial),width=width,height=height,**metrics)
+            record.update(negotiated_properties(cv2,cap))
             # Tiny streams cannot reliably support hand detection.
             if width>=320 and height>=240:
                 records.append(record)
@@ -167,22 +185,36 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
         if cancelled(): break
         cap=None
         keep=False
+        exposure_audit=None
         try:
-            cap=cv2.VideoCapture(index,names[trial.backend])
+            cap=cv2.VideoCapture(backend_index(index,trial.backend,device_indices),names[trial.backend])
             if not cap.isOpened(): continue
             configure(cv2,cap,trial,exposure)
             exposure_audit=None
             if auto_exposure and exposure is None:
                 progress('Checking exposure · keep lighting steady')
                 exposure_audit=optimize_exposure(cv2,cap,cancelled,clock)
-            for _ in range(5):
-                if cancelled(): break
+            # Validate the reopened stream; one successful read is not proof
+            # that the negotiated mode or speed matches the benchmark.
+            stamps=[]; start=clock(); warmup=5; frame=None
+            while not cancelled() and clock()-start<2.2 and len(stamps)<12:
                 ok,frame=cap.read()
-                if ok and frame is not None:
-                    keep=True
-                    return cap,frame,clock(),{'selected':record,'trials':records,'manual_exposure':exposure,'exposure_optimization':exposure_audit}
+                if not ok or frame is None: break
+                if frame.shape[:2]!=(record['height'],record['width']): break
+                if warmup: warmup-=1; continue
+                stamps.append(clock())
+            actual=measure(stamps)
+            if not cancelled() and frame is not None and actual and actual['fps']>=record['fps']*.80 and frame.shape[:2]==(record['height'],record['width']):
+                keep=True
+                return cap,frame,time.monotonic(),{'selected':record,'trials':records,'manual_exposure':exposure,'exposure_optimization':exposure_audit,'reopen_validation':actual}
         except Exception:
             continue
         finally:
-            if cap is not None and not keep: cap.release()
+            if cap is not None and not keep:
+                try:
+                    audit=locals().get('exposure_audit') or {}
+                    if audit.get('selected') is not None:
+                        if audit.get('original_value') is not None: cap.set(cv2.CAP_PROP_EXPOSURE,audit['original_value'])
+                        if audit.get('original_auto') is not None: cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,audit['original_auto'])
+                finally: cap.release()
     return None,None,None,{'selected':None,'trials':records,'manual_exposure':exposure}

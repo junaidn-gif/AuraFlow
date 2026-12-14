@@ -15,7 +15,7 @@ def main():
     args=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir',
         '--windowed','--name','AuraFlow','--distpath',dist,'--collect-all','mediapipe',
         '--collect-all','pycaw','--collect-all','screen_brightness_control',
-        '--hidden-import','comtypes.stream']
+        '--hidden-import','comtypes.stream','--collect-all','cv2_enumerate_cameras']
     for name in ('hand_landmarker.task','Apache-2.0.txt','gpu-backend-LICENSE.txt'):
         args+=['--add-data',f'models/{name};models']
     if gpu:

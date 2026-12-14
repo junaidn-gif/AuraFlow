@@ -75,30 +75,37 @@ def camera_attempts(mode):
     return tuple(dict.fromkeys((preferred,(640,480,30),None)))
 
 
-def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False):
+def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_indices=None, preferred_backend='Auto', compression='Auto', exposure=None):
     """Return a working capture plus its first frame and acquisition timestamp.
 
     Driver properties are only requests; a successful read is the criterion.
     Never retain an unsuccessful camera handle.
     """
     import time
-    backends=(cv2.CAP_DSHOW,cv2.CAP_ANY) if windows else (cv2.CAP_ANY,)
+    if device_indices is None and preferred_backend=='Auto':
+        backends=[('DirectShow',cv2.CAP_DSHOW),('Default',cv2.CAP_ANY)] if windows else [('Default',cv2.CAP_ANY)]
+    else:
+        backends=[('DirectShow',cv2.CAP_DSHOW),('Media Foundation',cv2.CAP_MSMF)] if windows else [('Default',cv2.CAP_ANY)]
+        backends=[(name,api) for name,api in backends if (device_indices is None or name in device_indices) and (preferred_backend=='Auto' or name==preferred_backend)]
     for requested in camera_attempts(mode):
-        for backend in backends:
+        for name,backend in backends:
             if cancelled():
                 return None,None,None
-            cap=cv2.VideoCapture(index,backend)
+            cap=cv2.VideoCapture(index if device_indices is None else device_indices[name],backend)
             keep=False
             try:
                 if not cap.isOpened():
                     continue
                 if requested is not None:
                     width,height,fps=requested
-                    if fps>30 or width>=1920:
-                        cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*'MJPG'))
+                    if compression in ('MJPG','YUY2') or fps>30 or width>=1920:
+                        cap.set(cv2.CAP_PROP_FOURCC,cv2.VideoWriter_fourcc(*(compression if compression in ('MJPG','YUY2') else 'MJPG')))
                     cap.set(cv2.CAP_PROP_FRAME_WIDTH,width)
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)
                     cap.set(cv2.CAP_PROP_FPS,fps)
+                if exposure is not None:
+                    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,.25)
+                    cap.set(cv2.CAP_PROP_EXPOSURE,exposure)
                 cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
                 for _ in range(3):
                     if cancelled():
