@@ -319,7 +319,12 @@ class ControlWorker(QThread):
                                             timeout=.05 if controller.drag_held else None)
                     if self.stopping:
                         return
-                    if controller.drag_held and drag_lease_expired(self.drag_heartbeat_at,time.monotonic()):
+                    # An intentional window-transition release is already
+                    # queued. Do not turn it into a second watchdog reset
+                    # that discards fresh pointer input from the new epoch.
+                    releasing=bool(self.queue and self.queue[0][0].name=='drag_up'
+                                   and self.queue[0][0].value is None)
+                    if controller.drag_held and not releasing and drag_lease_expired(self.drag_heartbeat_at,time.monotonic()):
                         expired = True
                     elif self.queue:
                         action, display, epoch = self.queue.popleft()

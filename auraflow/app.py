@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.14.3 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.14.4 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.3  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.4  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -536,7 +536,7 @@ class MainWindow(QMainWindow):
         self.window_release_guard=True
 
     def minimize_dashboard(self):
-        self.release_for_window_transition()
+        # changeEvent handles both the title bar and the dashboard button.
         self.showMinimized()
 
     def changeEvent(self,event):
@@ -676,21 +676,6 @@ class MainWindow(QMainWindow):
             self.vision.status=self.identity.status
             self.vision.progress=len(self.identity.samples)/60
             if not any(p and p.kind=='point' for p in poses): return
-        if self.window_release_guard and not self.router.paused:
-            visible=[p for p in poses if p is not None]
-            # A still-closed pinch must not press again after the native
-            # window transition. An open pointing hand can resume at once.
-            ready=len(visible)==1 and visible[0].kind=='point' and visible[0].ratio>.55
-            if self.click_mode=='fist' and len(visible)==2:
-                # The reset router must see an open click hand before rearming.
-                ready=(any(p.kind=='point' and not p.folded for p in visible)
-                       and any(p.kind in ('palm','four','three','peace') for p in visible))
-            if QApplication.activeModalWidget() and len(visible)==1 and visible[0].kind=='peace':
-                ready=True
-            if visible and not ready:
-                self.feedback.setText('Point and open the other hand to continue' if self.click_mode=='fist' else 'Open pointing hand to continue')
-                return
-            self.window_release_guard=False
         if not self.demo and self.verification_enabled and not self.identity.verify(poses,now):
             self.diagnostics.block()
             self.router.reset()
@@ -702,6 +687,19 @@ class MainWindow(QMainWindow):
             self.state.setText('LOCKED'); self.sync_mini()
             return
         poses=[p for p in poses if p]
+        if self.window_release_guard and not self.router.paused:
+            # The router was reset at the window boundary. It requires a
+            # fresh open hand before a press, so movement can resume now.
+            # Keep a lone leftover fist from becoming mute/play-pause.
+            closed=[p for p in poses if p.kind=='fist' or p.folded]
+            if len(poses)==1 and closed:
+                self.feedback.setText('Open the click hand to click again')
+                return
+            if self.click_mode=='fist':
+                self.window_release_guard=bool(closed or (
+                    len(poses)==1 and poses[0].kind=='point' and poses[0].ratio<=.55))
+            else:
+                self.window_release_guard=False
         self.hands.setText('   ·   '.join(p.hand+' hand' for p in poses) or 'No hands in view')
         self.router.single.tuck_mode=not self.demo and self.click_mode=='tuck'
         if self.router.single.tuck_mode:
