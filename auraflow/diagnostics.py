@@ -18,6 +18,7 @@ class LiveDiagnostics:
         self.samples=deque(maxlen=capacity)
         self.last=None
         self.background_frames=0
+        self.pointer_recoveries=0
         self.drag_watchdog_releases=0
         self.max_tick_gap_ms=0.0
 
@@ -67,6 +68,7 @@ class LiveDiagnostics:
             'capture_queue_p95_ms':percentile(values('queue_ms'),.95),
             'gpu_roi_frames':sum(values('gpu_roi_frame')),
             'background_frames':self.background_frames,
+            'pointer_recoveries':self.pointer_recoveries,
             'drag_watchdog_releases':self.drag_watchdog_releases,
             'max_ui_tick_gap_ms':round(self.max_tick_gap_ms,2),
             'processed_fps':round((len(rows)-1)/duration,2) if duration else None,

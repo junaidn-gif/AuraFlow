@@ -9,7 +9,7 @@ from .camera_devices import backend_index
 
 def cache_key(index,options,identity=None):
     # Change schema version when capture negotiation changes incompatibly.
-    relevant={k:options.get(k) for k in ('backend','compression','exposure','auto_exposure')}
+    relevant={k:options.get(k) for k in ('backend','compression','exposure','auto_exposure','motion_exposure')}
     payload=json.dumps([2,index if identity is None else identity,relevant],sort_keys=True,separators=(',',':'))
     return 'camera_profiles/v2/'+hashlib.sha256(payload.encode()).hexdigest()[:24]
 
@@ -33,7 +33,7 @@ def valid_record(record, options, windows):
         if not (320<=width<=1920 and 240<=height<=1080 and math.isfinite(fps) and 5<=fps<=120):
             return False
         value=record.get('auto_value')
-        if value is not None and (value not in (-5,-6,-7) or not options.get('auto_exposure') or options.get('exposure') is not None):
+        if value is not None and (value not in (-5,-6,-7,-8) or not (options.get('auto_exposure') or options.get('motion_exposure')) or options.get('exposure') is not None):
             return False
         return True
     except (TypeError,ValueError,KeyError,AttributeError):
@@ -59,7 +59,8 @@ def open_cached(cv2,index,record,options,windows,cancelled=lambda:False,clock=ti
             exposure_audit={'selected':value,'original_auto':old_auto if math.isfinite(old_auto) else None,
                             'original_value':old_value if math.isfinite(old_value) else None,
                             'trials':record.get('exposure_trials',[]),'cached':True}
-            if not cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,.25) or not cap.set(cv2.CAP_PROP_EXPOSURE,value):
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,0)
+            if not cap.set(cv2.CAP_PROP_EXPOSURE,value):
                 return None,None,None,None
             actual=cap.get(cv2.CAP_PROP_EXPOSURE)
             if not math.isfinite(actual) or abs(actual-value)>.6: return None,None,None,None

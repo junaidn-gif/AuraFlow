@@ -15,6 +15,8 @@ class HandsFree:
         self.drag_enabled = drag_enabled
         self.single = GestureEngine('Auto')
         self.paused = False
+        self.motion_recovery = False
+        self.recovered_points = 0
         self.reset()
 
     def reset(self):
@@ -95,8 +97,9 @@ class HandsFree:
         active = (not self.paused and self.signature is not None and
                   len(self.signature) == 1 and self.signature[0][1] == 'point' and
                   self.single.cursor is not None and self.last_point_pose is not None and
-                  self.last_point_time is not None and 0 <= now-self.last_point_time <= .12)
-        if active and not poses and self.last_point_pose.point_hint:
+                  self.last_point_time is not None and 0 <= now-self.last_point_time <= (.20 if self.motion_recovery else .12))
+        if active and not poses and (self.last_point_pose.point_hint or
+                (self.motion_recovery and self.last_point_pose.ratio>.55)):
             # Missing observations cannot complete a click. Hold position
             # briefly; resume only on a new, nearby, same-hand open sample.
             self.point_dropout = True
@@ -109,13 +112,19 @@ class HandsFree:
             return []
         if active and len(poses) == 1:
             p, old = poses[0], self.last_point_pose
-            nearby = (p.hand == old.hand and math.dist(p.palm, old.palm) < .075 and
+            recovering=self.motion_recovery and self.point_dropout
+            nearby = (p.hand == old.hand and math.dist(p.palm, old.palm) < (.15 if recovering else .075) and
                       p.fingertip is not None and old.fingertip is not None and
-                      math.dist(p.fingertip, old.fingertip) < .10)
+                      math.dist(p.fingertip, old.fingertip) < (.20 if recovering else .10))
             open_point = p.ratio > max(.50, self.single.low + .20)
             if self.point_dropout and not (nearby and open_point and
                                            (p.kind == 'point' or (p.kind == 'neutral' and p.point_hint))):
                 self.reset()
+            elif recovering and nearby and open_point and p.kind=='point':
+                # Fresh same-hand point: preserve cursor at the last verified
+                # position; rebase movement rather than jumping to blurred tip.
+                self.single.freeze_cursor()
+                self.recovered_points+=1
             elif nearby and open_point and p.kind == 'neutral' and p.point_hint:
                 poses = [replace(p, kind='point')]
         elif self.point_dropout:

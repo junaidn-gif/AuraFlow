@@ -104,7 +104,7 @@ def open_camera(cv2, index, mode, windows=False, cancelled=lambda:False, device_
                     cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height)
                     cap.set(cv2.CAP_PROP_FPS,fps)
                 if exposure is not None:
-                    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,.25)
+                    cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,0)
                     cap.set(cv2.CAP_PROP_EXPOSURE,exposure)
                 cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
                 for _ in range(3):

@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.11.0 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.11.1 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
@@ -141,7 +141,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.11.0  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.11.1  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -426,7 +426,8 @@ class MainWindow(QMainWindow):
         options=dict(backend=self.settings.value('camera_backend','Auto',str),
                      compression=self.settings.value('camera_format','Auto',str),
                      exposure=self.settings.value('exposure_value',-5,int) if self.settings.value('manual_exposure',False,bool) else None,
-                     auto_exposure=self.settings.value('auto_exposure_optimize',False,bool))
+                     auto_exposure=self.settings.value('auto_exposure_optimize',False,bool),
+                     motion_exposure=self.settings.value('motion_exposure',False,bool))
         camera_index=self.settings.value('camera',0,int)
         selection=self.settings.value('camera_device','auto' if camera_index==0 else f'index:{camera_index}',str)
         devices=discover()
@@ -645,7 +646,9 @@ class MainWindow(QMainWindow):
             return
         poses=[p for p in poses if p]
         self.hands.setText('   ·   '.join(p.hand+' hand' for p in poses) or 'No hands in view')
+        recovered_before=self.router.recovered_points
         actions=self.router.update([self.preview_pose(p) for p in poses],now)
+        if self.router.recovered_points>recovered_before: self.diagnostics.pointer_recoveries+=1
         if not self.demo and self.pointer_worker and self.router.drag is not None:
             self.pointer_worker.renew_drag()
         if not self.demo:
@@ -705,6 +708,7 @@ class MainWindow(QMainWindow):
 
     def load_tuning(self):
         self.router.single.cursor_reanchor=self.settings.value('cursor_reanchor',True,bool)
+        self.router.motion_recovery=self.settings.value('motion_recovery',True,bool)
         self.router.single.low=max(0,self.settings.value('low',.18,float))
         self.router.single.high=max(self.router.single.low+.25,self.settings.value('high',1.15,float))
         self.router.single.smooth=max(.03,min(.3,self.settings.value('smooth',.10,float)))
@@ -735,6 +739,8 @@ class MainWindow(QMainWindow):
         camera_format=QComboBox(); camera_format.addItems(['Auto','MJPG','YUY2'])
         camera_format.setCurrentText(self.settings.value('camera_format','Auto',str))
         auto_exposure=QCheckBox('Benchmark exposure automatically (optimizer)'); auto_exposure.setChecked(self.settings.value('auto_exposure_optimize',False,bool))
+        motion_exposure=QCheckBox('Reduce motion blur (shorter exposure in Optimize mode)'); motion_exposure.setChecked(self.settings.value('motion_exposure',False,bool))
+        motion_recovery=QCheckBox('Recover pointer after brief tracking loss'); motion_recovery.setChecked(self.settings.value('motion_recovery',True,bool))
         gpu_roi=QCheckBox('GPU ROI acceleration (experimental)'); gpu_roi.setChecked(self.settings.value('gpu_roi',False,bool))
         manual_exposure=QCheckBox('Manual exposure (driver-dependent)'); manual_exposure.setChecked(self.settings.value('manual_exposure',False,bool))
         exposure_value=QSpinBox(); exposure_value.setRange(-10,-3); exposure_value.setValue(self.settings.value('exposure_value',-5,int))
@@ -754,7 +760,7 @@ class MainWindow(QMainWindow):
         form.addRow('Closed pinch ratio',low); form.addRow('Open pinch ratio',high); form.addRow('Level smoothing',smooth)
         form.addRow('Camera',camera); form.addRow('Camera performance',performance)
         form.addRow('Optimizer backend',camera_backend); form.addRow('Optimizer format',camera_format)
-        form.addRow(auto_exposure); form.addRow(manual_exposure); form.addRow('Exposure value (optimizer)',exposure_value)
+        form.addRow(auto_exposure); form.addRow(motion_exposure); form.addRow(motion_recovery); form.addRow(manual_exposure); form.addRow('Exposure value (optimizer)',exposure_value)
         form.addRow(gpu_roi)
         form.addRow(label('Optimize (FPS) saves the fastest profile locally. Next launch checks it briefly instead of repeating all benchmarks. Keep normal exposure unless testing in good light.','muted',True))
         reoptimize=QCheckBox('Re-optimize camera on Save (ignore saved profile)'); form.addRow(reoptimize)
@@ -776,6 +782,8 @@ class MainWindow(QMainWindow):
             self.settings.setValue('camera_backend',camera_backend.currentText())
             self.settings.setValue('camera_format',camera_format.currentText())
             self.settings.setValue('auto_exposure_optimize',auto_exposure.isChecked())
+            self.settings.setValue('motion_exposure',motion_exposure.isChecked())
+            self.settings.setValue('motion_recovery',motion_recovery.isChecked())
             self.settings.setValue('gpu_roi',gpu_roi.isChecked())
             self.settings.setValue('manual_exposure',manual_exposure.isChecked())
             self.settings.setValue('exposure_value',exposure_value.value())
@@ -788,7 +796,7 @@ class MainWindow(QMainWindow):
         if accepted and reoptimize.isChecked():
             options=dict(backend=camera_backend.currentText(),compression=camera_format.currentText(),
                          exposure=exposure_value.value() if manual_exposure.isChecked() else None,
-                         auto_exposure=auto_exposure.isChecked())
+                         auto_exposure=auto_exposure.isChecked(),motion_exposure=motion_exposure.isChecked())
             device=resolve(devices,camera.currentData())
             identity=device.key if device else [manual_index,topology_key(devices)]
             self.settings.remove(cache_key(manual_index,options,identity))

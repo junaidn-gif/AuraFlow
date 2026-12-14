@@ -53,7 +53,13 @@ def negotiated_properties(cv2,cap):
         fps=float(cap.get(cv2.CAP_PROP_FPS))
         if not math.isfinite(fps) or fps<=0: fps=None
     except (TypeError,ValueError): fps=None
-    return {'driver_fourcc':fourcc,'driver_fps':fps}
+    result={'driver_fourcc':fourcc,'driver_fps':fps}
+    for key,name in [('exposure','CAP_PROP_EXPOSURE'),('auto_exposure','CAP_PROP_AUTO_EXPOSURE'),('focus','CAP_PROP_FOCUS'),('autofocus','CAP_PROP_AUTOFOCUS')]:
+        try:
+            value=float(cap.get(getattr(cv2,name)))
+            result[key]=value if math.isfinite(value) else None
+        except (AttributeError,TypeError,ValueError): result[key]=None
+    return result
 
 
 def configure(cv2,cap,trial,exposure=None):
@@ -64,7 +70,7 @@ def configure(cv2,cap,trial,exposure=None):
     cap.set(cv2.CAP_PROP_BUFFERSIZE,1)
     # Optional, driver-dependent Windows exposure control. Leave untouched by default.
     if exposure is not None:
-        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,.25)
+        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,0)
         cap.set(cv2.CAP_PROP_EXPOSURE,exposure)
 
 
@@ -99,7 +105,16 @@ def probe_exposure(cv2,cap,cancelled,clock):
     return metrics
 
 
-def optimize_exposure(cv2,cap,cancelled,clock):
+def motion_exposure_ok(candidate,baseline):
+    # Prefer a shorter verified shutter even if FPS was already adequate.
+    # Scene brightness/contrast are safeguards, not proof of hand sharpness.
+    return (candidate['fps']>=max(10,baseline['fps']*.90) and
+            max(40,baseline['brightness']*.60)<=candidate['brightness']<=210 and
+            candidate['contrast']>=max(18,baseline['contrast']*.50) and
+            candidate['gap_p95_ms']<=baseline['gap_p95_ms']*1.25)
+
+
+def optimize_exposure(cv2,cap,cancelled,clock,motion=False):
     # Probe only when explicitly enabled. Driver controls are best-effort.
     audit={'selected':None,'trials':[]}
     original_auto=cap.get(cv2.CAP_PROP_AUTO_EXPOSURE)
@@ -111,16 +126,20 @@ def optimize_exposure(cv2,cap,cancelled,clock):
     if not baseline or cancelled(): return audit
     best=None
     try:
-        for value in (-5,-6,-7):
+        for value in ((-6,-7,-8) if motion else (-5,-6,-7)):
             if cancelled(): break
-            if not cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,.25): break
+            # Windows drivers may reject the generic auto-exposure control but
+            # still accept an explicit manual exposure via CAP_PROP_EXPOSURE.
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE,0)
             if not cap.set(cv2.CAP_PROP_EXPOSURE,value): continue
             actual=cap.get(cv2.CAP_PROP_EXPOSURE)
             if not math.isfinite(actual) or abs(actual-value)>.6: continue
             measured=probe_exposure(cv2,cap,cancelled,clock)
             if measured:
                 measured['value']=value; audit['trials'].append(measured)
-                if acceptable_exposure(measured,baseline) and (best is None or measured['fps']>best['fps']): best=measured
+                if motion:
+                    if motion_exposure_ok(measured,baseline) and (best is None or value<best['value']): best=measured
+                elif acceptable_exposure(measured,baseline) and (best is None or measured['fps']>best['fps']): best=measured
         if best is not None and not cancelled() and cap.set(cv2.CAP_PROP_EXPOSURE,best['value']):
             actual=cap.get(cv2.CAP_PROP_EXPOSURE)
             if math.isfinite(actual) and abs(actual-best['value'])<=.6: audit['selected']=best['value']
@@ -132,7 +151,7 @@ def optimize_exposure(cv2,cap,cancelled,clock):
 
 def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
              exposure=None,auto_exposure=False,cancelled=lambda:False,progress=lambda text:None,
-             clock=time.perf_counter,device_indices=None):
+             clock=time.perf_counter,device_indices=None,motion_exposure=False):
     """Measure real read cadence; release each probe before opening the next.
 
     Return a freshly opened winning handle, first frame, timestamp and audit.
@@ -191,9 +210,9 @@ def optimize(cv2,index,windows=True,backend='Auto',compression='Auto',
             if not cap.isOpened(): continue
             configure(cv2,cap,trial,exposure)
             exposure_audit=None
-            if auto_exposure and exposure is None:
+            if (auto_exposure or motion_exposure) and exposure is None:
                 progress('Checking exposure · keep lighting steady')
-                exposure_audit=optimize_exposure(cv2,cap,cancelled,clock)
+                exposure_audit=optimize_exposure(cv2,cap,cancelled,clock,motion=motion_exposure)
             # Validate the reopened stream; one successful read is not proof
             # that the negotiated mode or speed matches the benchmark.
             stamps=[]; start=clock(); warmup=5; frame=None
