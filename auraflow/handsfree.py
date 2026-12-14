@@ -249,8 +249,8 @@ class HandsFree:
                     self.drag = dict(hand=p.hand, preview=use_preview,
                         origin=p.screen_palm if use_preview else p.palm,
                         base=action.value, moving=False, filter=PrecisionFilter(),
-                        gain=(self.single.cursor_gain*self.single.cursor_gain_x,
-                              self.single.cursor_gain*self.single.cursor_gain_y),
+                        gain=(self.single.distance.gain*self.single.cursor_gain*self.single.cursor_gain_x,
+                              self.single.distance.gain*self.single.cursor_gain*self.single.cursor_gain_y),
                         smooth=self.single.smooth if self.single.cursor_smooth is None else self.single.cursor_smooth)
                     actions[i] = Action('drag_down', action.value)
                     self.status = 'Button held · move hand to drag'

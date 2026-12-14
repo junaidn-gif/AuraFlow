@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from collections import deque
 import math
 from .pinch_guard import PinchGuard
+from .smart_precision import DistanceGain
 from .cursor_filter import PrecisionFilter
 
 CONNECTIONS = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6),
@@ -56,6 +57,7 @@ class Pose:
     middle_presented: bool = False
     thumb_across: float | None = None
     folded: bool = False
+    palm_size: float | None = None
 
 
 def preview_motion(pose, rect, screen):
@@ -162,6 +164,8 @@ def analyze(points, width=640, height=480, hand=""):
                 fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len,
                 point_hint=point_hint, middle_ratio=distance(4,12)/palm_len,
                 index_open=index_straight, middle_presented=presented, thumb_across=across,
+                # Pixel distances preserve aspect ratio. Ignore edge-on palms.
+                palm_size=math.hypot(palm_len,span)/width if .42*palm_len<span<1.65*palm_len else None,
                 folded=index == middle == ring == pinky == "in" and kind!="thumb_up")
 
 
@@ -238,6 +242,7 @@ class GestureEngine:
         self.smooth, self.hold = smooth, hold
         self.fist_mute = True
         self.cursor_gain = 1.0
+        self.palm_reference = 0.
         self.cursor_gain_x = 1.0
         self.cursor_gain_y = 1.0
         self.cursor_offset_x = 0.0
@@ -254,6 +259,7 @@ class GestureEngine:
         self.reset()
 
     def reset(self):
+        self.distance=DistanceGain()
         self.precision_filter.reset()
         self.pinch_guard.reset()
         self.kind = None
@@ -288,8 +294,8 @@ class GestureEngine:
         x, y = self.cursor_point(pose)
         ox, oy = self.cursor_origin if self.cursor_origin is not None else (x, y)
         bx, by = self.cursor_base if self.cursor_base is not None else (ox, oy)
-        return (bx + (x - ox) * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x,
-                by + (y - oy) * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y)
+        return (bx + (x - ox) * self.distance.gain * self.cursor_gain * self.cursor_gain_x + self.cursor_offset_x,
+                by + (y - oy) * self.distance.gain * self.cursor_gain * self.cursor_gain_y + self.cursor_offset_y)
 
     def cursor_target(self, pose):
         """Amplify displacement about the initial on-screen fingertip."""
@@ -343,6 +349,7 @@ class GestureEngine:
         if kind != self.kind:
             self.precision_filter.reset()
             self.pinch_guard.reset()
+            self.distance=DistanceGain()
             self.kind, self.since = kind, now
             self.history.clear()
             self.scroll_y = None
@@ -519,6 +526,7 @@ class GestureEngine:
                     return []
                 self.click_since = None
                 self.status = "Point to move · tuck thumb to click" if pose.thumb_across is not None and getattr(self,"tuck_mode",False) else "Point to move · pinch to click"
+                self.distance.observe(self.palm_reference,pose.palm_size,dt)
                 # First activation starts at the fingertip. Later activations
                 # use the current desktop position and only track tip displacement.
                 if now - self.since < .18:
@@ -558,7 +566,12 @@ class GestureEngine:
                 target = tuple(clamp(v, .005, .995) for v in raw)
                 # Discard overshoot at screen edges, so reversing direction
                 # immediately moves inward even at high gain.
-                if raw != target:
+                if self.palm_reference:
+                    # Integrate the latest delta at the current gain, without
+                    # rescaling previous travel or feeding filter lag back in.
+                    self.cursor_origin=self.cursor_point(pose)
+                    self.cursor_base=(target[0]-self.cursor_offset_x,target[1]-self.cursor_offset_y)
+                elif raw != target:
                     base = self.cursor_base if self.cursor_base is not None else self.cursor_origin
                     self.cursor_base = tuple(b + t - r for b,t,r in zip(base,target,raw))
                 if self.cursor is None:
@@ -566,8 +579,8 @@ class GestureEngine:
                 else:
                     tau = self.smooth if self.cursor_smooth is None else self.cursor_smooth
                     self.cursor = self.precision_filter.update(self.cursor, target,
-                                                self.cursor_gain * self.cursor_gain_x,
-                                                self.cursor_gain * self.cursor_gain_y, dt, tau)
+                                                self.distance.gain * self.cursor_gain * self.cursor_gain_x,
+                                                self.distance.gain * self.cursor_gain * self.cursor_gain_y, dt, tau)
                 self.remember_cursor(self.cursor)
                 return [Action("move", self.cursor)]
             elif kind == "peace":

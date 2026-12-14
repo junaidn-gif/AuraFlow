@@ -93,7 +93,7 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.14.6 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.15.0 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
@@ -107,6 +107,8 @@ class MainWindow(QMainWindow):
         self.router=HandsFree(drag_enabled=True)
         self.router.fist_thumb_pause=self.settings.value('fist_thumb_pause',False,bool)
         self.noise_adaptive=NoiseAdaptive()
+        self.palm_key=None
+        self.palm_reference=0.
         self.calibration=None
         self.window_release_guard=False
         self.tracking_gap=False
@@ -150,7 +152,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.6  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.15.0  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -215,6 +217,8 @@ class MainWindow(QMainWindow):
                 'backend_note':getattr(self.camera,'backend_note','') if self.camera else '',
                 'camera_optimization':getattr(self.camera,'optimization',None) if self.camera else None,
                 'smart_precision':self.smart_precision,
+                'distance_compensation':bool(self.router.single.palm_reference),
+                'distance_gain':self.router.single.distance.gain,
                 'camera_worker_startup_ms':getattr(self.camera,'startup_ms',None) if self.camera else None,
                 'camera_device_name':getattr(self,'camera_name',None),
                 'camera_backend_indices':getattr(self,'camera_indices',None),
@@ -280,13 +284,13 @@ class MainWindow(QMainWindow):
         self.calibration=Calibration()
         dialog=QDialog(self); dialog.setWindowTitle('Cursor calibration'); dialog.resize(440,220)
         box=QVBoxLayout(dialog)
-        text=label('Point with one index finger. Hold still, then follow two movement prompts. Use your normal seated position and comfortable reach. Keep pointing while measuring. Your other hand can stay open. Close it to click.','status',True)
+        text=label('Point at your usual distance. Smart Precision uses your palm size to adjust sensitivity as you move closer or farther. Use your normal seated position and comfortable reach. Keep pointing while measuring. Your other hand can stay open. Close it to click.','status',True)
         box.addWidget(text)
         start=button('Start calibration'); box.addWidget(start)
         apply=button('Apply recommended settings'); apply.setEnabled(False); box.addWidget(apply)
         cancel=QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel); cancel.rejected.connect(dialog.reject); box.addWidget(cancel)
         timer=QTimer(dialog); timer.setInterval(100)
-        steps=[('steady','Hold still near the centre',3),
+        steps=[('steady','Hold still at your usual distance, palm facing the camera',3),
                ('sweep','Move left and right across your comfortable reach',4),
                ('vertical','Move up and down across your comfortable reach',4)]
         recommendation={}
@@ -331,6 +335,9 @@ class MainWindow(QMainWindow):
                 recommendation.update(recommend(c.steady,c.sweep,c.vertical))
                 r=recommendation
                 text.setText(f"Sensitivity {r['cursor_gain']:.2f}× · Horizontal {r['cursor_gain_x']:.2f}× · Vertical {r['cursor_gain_y']:.2f}× · Smoothing {r['cursor_smooth']*1000:.0f} ms")
+                if self.smart_precision:
+                    note='Distance adjustment ready' if c.reference() else 'No palm reference · retry facing the camera for distance adjustment'
+                    text.setText(text.text()+' · '+note)
                 apply.setEnabled(True)
             except ValueError as exc: text.setText(str(exc))
         start.clicked.connect(begin); timer.timeout.connect(tick); apply.clicked.connect(dialog.accept)
@@ -340,6 +347,10 @@ class MainWindow(QMainWindow):
                     if key in recommendation:
                         slider=self.cursor_sliders[key]; slider.blockSignals(True)
                         slider.setValue(round(recommendation[key]*scale)); slider.blockSignals(False)
+                self.palm_reference=self.calibration.reference()
+                if self.palm_key:
+                    self.settings.setValue(self.palm_key,self.palm_reference)
+                self.router.single.palm_reference=self.palm_reference if self.smart_precision else 0.
                 self.noise_adaptive.reset()
                 self.apply_cursor_settings()
         finally:
@@ -385,6 +396,8 @@ class MainWindow(QMainWindow):
         # on disk writes for each individual slider movement.
 
     def reset_cursor_settings(self):
+        self.palm_reference=self.router.single.palm_reference=0.
+        if self.palm_key: self.settings.remove(self.palm_key)
         self.cursor_reanchor_box.setChecked(True)
         for key,_,minimum,maximum,scale,default in CURSOR_CONTROLS:
             slider=self.cursor_sliders[key]; slider.blockSignals(True)
@@ -498,6 +511,9 @@ class MainWindow(QMainWindow):
         self.camera_indices=device.indices if device else None
         if device: options['device_indices']=device.indices
         self.camera_control_key='camera_controls/'+('device_'+device.key if device else f'index_{camera_index}')
+        self.palm_key='palm_reference/'+self.camera_control_key.split('/')[-1]
+        self.palm_reference=self.settings.value(self.palm_key,0.,float)
+        self.router.single.palm_reference=self.palm_reference if smart else 0.
         options['manual_controls']=self.read_camera_controls(self.camera_control_key)
         self.camera=CameraWorker(camera_index,self.settings.value('mirror',True,bool),self.settings.value('swap_hands',False,bool),'Camera default','cpu' if smart else self.settings.value('accelerator','cpu',str),options,False if smart else self.settings.value('gpu_roi',False,bool))
         self.camera.progress.connect(self.feedback.setText)
@@ -844,7 +860,7 @@ class MainWindow(QMainWindow):
     def open_settings(self):
         dialog=QDialog(self); dialog.setWindowTitle('AuraFlow settings'); outer=QVBoxLayout(dialog)
         form=QFormLayout(); outer.addLayout(form)
-        smart_box=QCheckBox('Smart precision (recommended)'); smart_box.setChecked(self.settings.value('smart_precision',True,bool)); form.addRow(smart_box)
+        smart_box=QCheckBox('Smart precision (includes calibrated distance adjustment)'); smart_box.setChecked(self.settings.value('smart_precision',True,bool)); form.addRow(smart_box)
         form.addRow(label('Camera requests 1080p at 30 FPS, then 720p or driver default if unavailable. Smart precision adjusts pointer tracking only.','muted',True))
         advanced=QWidget(); details=QFormLayout(advanced)
         advanced_button=button('Advanced settings'); outer.addWidget(advanced_button); outer.addWidget(advanced); advanced.hide()

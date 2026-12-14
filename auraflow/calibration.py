@@ -46,6 +46,10 @@ class Calibration:
         self.steady=[]
         self.sweep=[]
         self.vertical=[]
+        self.palms=[]
+
+    def reference(self):
+        return median(self.palms) if len(self.palms)>=12 else 0.
 
     def observe(self,pose):
         if self.phase not in ('steady','sweep','vertical') or pose.kind!='point' or pose.ratio<=.55: return
@@ -55,4 +59,7 @@ class Calibration:
         if self.hand is None: self.hand=pose.hand; self.source=source
         if pose.hand!=self.hand or source!=self.source: return
         samples=getattr(self,self.phase)
-        if len(samples)<600: samples.append(tuple(xy))
+        if len(samples)<600:
+            samples.append(tuple(xy))
+            if self.phase=='steady' and pose.palm_size and math.isfinite(pose.palm_size):
+                self.palms.append(pose.palm_size)
