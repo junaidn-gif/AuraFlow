@@ -56,7 +56,7 @@ QSlider::groove:horizontal { background:#223444; height:5px; border-radius:2px; 
 QSlider::handle:horizontal { background:#73cedd; width:15px; margin:-5px 0; border-radius:7px; }
 '''
 
-GUIDE=[('01 / PRECISION','Point → move · thumb tuck → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Keep pointing with your thumb out. Fold it across your palm to press, move to drag and extend it to release. Cursor settings also offers middle and index pinches.'),
+GUIDE=[('01 / PRECISION','Point → move · opposite fist → click / drag','Use either index fingertip, one hand at a time. Each new pointing gesture starts at the visible fingertip by default; disable fingertip reset to resume from the current cursor. Show your other hand open, then close it into a fist to press. Move the pointing finger to drag. Open the fist to release. One-hand options are in Cursor settings.'),
        ('02 / LEVELS','Right pinch → volume','Left pinch → brightness. Extend pinky to adjust; fold to lock.'),
        ('03 / PLAYBACK','Left fist → play / pause','Right fist → mute. Five-finger open-palm swipe → previous / next track.'),
        ('04 / NAVIGATION','V sign → vertical scroll','Three-finger horizontal swipe → previous / next browser tab.'),
@@ -93,12 +93,12 @@ class MiniCamera(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self,demo=False):
         super().__init__()
-        self.setWindowTitle('AuraFlow 2.13.7 · Hands-free')
+        self.setWindowTitle('AuraFlow 2.14.0 · Hands-free')
         self.resize(1160,740); self.setMinimumSize(900,680); self.setStyleSheet(STYLE)
         self.settings=QSettings('AuraFlow','HandControl')
         self.thumb_tuck=ThumbTuck()
-        self.click_mode=self.settings.value('pointer_click_mode','tuck',str)
-        if self.click_mode not in ('tuck','middle','index'): self.click_mode='tuck'
+        self.click_mode=self.settings.value('pointer_click_mode_v2','fist',str)
+        if self.click_mode not in ('fist','tuck','middle','index'): self.click_mode='fist'
         self.identity=HandIdentity(Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))/'AuraFlow'/'hand_profile.json')
         self.verification_enabled=self.settings.value('verify_hands',True,bool)
         threshold=self.settings.value('hand_threshold',.10,float)
@@ -145,7 +145,7 @@ class MainWindow(QMainWindow):
         root=QWidget(); self.scroll.setWidget(root); outer=QVBoxLayout(root)
         outer.setContentsMargins(24,22,24,18); outer.setSpacing(18)
         top=QHBoxLayout(); top.setSpacing(14)
-        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.13.7  /  Hands-free','muted'))
+        top.addWidget(label('AuraFlow','brand')); top.addWidget(label('2.14.0  /  Hands-free','muted'))
         my_hands=button('My hands'); my_hands.clicked.connect(self.open_hands); top.addWidget(my_hands)
         top.addStretch()
         mini=button('Mini camera','camera'); mini.clicked.connect(self.open_mini); top.addWidget(mini)
@@ -234,13 +234,13 @@ class MainWindow(QMainWindow):
     def build_cursor_panel(self):
         card=Card(); card.box.setContentsMargins(14,14,14,14); card.box.setSpacing(8)
         card.box.addWidget(label('INDEX FINGERTIP CONTROL','eyebrow'))
-        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. For thumb tuck, point with your thumb out, then fold it across your palm. Hold to drag and extend to release.','muted',True))
+        card.box.addWidget(label('With fingertip reset enabled, lower and raise your index finger to start at its visible position. Point with either index finger. Show the other hand open, close it to press and open it to release. Keep pointing to drag.','muted',True))
         self.cursor_reanchor_box=QCheckBox('Reset pointer to fingertip on each new point')
         self.cursor_reanchor_box.setChecked(self.router.single.cursor_reanchor)
         self.cursor_reanchor_box.toggled.connect(self.set_cursor_reanchor)
         card.box.addWidget(self.cursor_reanchor_box)
         click_box=QComboBox()
-        for title,mode in [('Click: Thumb tuck','tuck'),('Click: Thumb + middle','middle'),('Click: Thumb + index','index')]:
+        for title,mode in [('Click: Other hand fist','fist'),('Click: Thumb tuck','tuck'),('Click: Thumb + middle','middle'),('Click: Thumb + index','index')]:
             click_box.addItem(title,mode)
         click_box.setCurrentIndex(click_box.findData(self.click_mode))
         click_box.currentIndexChanged.connect(lambda _: self.set_click_mode(click_box.currentData()))
@@ -342,7 +342,7 @@ class MainWindow(QMainWindow):
     def set_click_mode(self,mode):
         self.click_mode=mode
         self.thumb_tuck.reset()
-        self.settings.setValue('pointer_click_mode',mode)
+        self.settings.setValue('pointer_click_mode_v2',mode)
         self.router.reset()
         self.invalidate_controls()
 
@@ -370,7 +370,7 @@ class MainWindow(QMainWindow):
         # Preserve the cursor session; rebase movement without snapping back.
         self.router.single.freeze_cursor()
         # Invalidate would cancel an in-progress drag on this very slider.
-        if self.worker and self.router.drag is None: self.invalidate_controls()
+        if self.worker and not self.router.holding_button: self.invalidate_controls()
         # QSettings persists changes automatically; avoid blocking the GUI
         # on disk writes for each individual slider movement.
 
@@ -621,7 +621,7 @@ class MainWindow(QMainWindow):
                     else:
                         # Use camera sample timestamps, not GUI scheduling jitter.
                         self.ready_at=None; self.process(poses,stamp)
-            if self.router.drag is not None and now-self.last_frame>.35:
+            if self.router.holding_button and now-self.last_frame>.35:
                 self.pause(); self.feedback.setText('Drag released · tracking interrupted')
             if now-self.last_frame>1.5 and not self.router.paused:
                 self.pause(); self.feedback.setText('Tracking interrupted. Left thumbs-up to resume after tracking returns.')
@@ -652,7 +652,7 @@ class MainWindow(QMainWindow):
 
     def process(self,poses,now):
         if not self.demo:
-            if self.click_mode!='tuck':
+            if self.click_mode in ('middle','index'):
                 poses=pointer_contact(poses,self.click_mode=='middle')
         if self.calibration is not None:
             valid=[p for p in poses if p is not None]
@@ -692,16 +692,19 @@ class MainWindow(QMainWindow):
             if self.router.paused: self.thumb_tuck.reset()
             poses=self.thumb_tuck.update(poses,now)
         mapped=[self.preview_pose(p) for p in poses]
-        if self.smart_precision and not self.router.paused and self.router.drag is None and len(mapped)==1:
+        if self.smart_precision and not self.router.paused and not self.router.holding_button and len(mapped)==1:
             point=mapped[0]
             if point.kind=='point' and point.ratio>.65 and point.fingertip is not None:
                 xy=point.motion_tip or point.screen_fingertip or point.fingertip
                 live=self.noise_adaptive.observe(xy,point.hand,point.screen_fingertip is not None,now)
                 self.router.single.cursor_smooth=adaptive_smoothing(self.cursor_sliders['cursor_smooth'].value()/1000,live)
         recovered_before=self.router.recovered_points
-        actions=self.router.update(mapped,now)
+        if not self.demo and self.click_mode=='fist':
+            actions=self.router.update_fist(mapped,now)
+        else:
+            actions=self.router.update(mapped,now)
         if self.router.recovered_points>recovered_before: self.diagnostics.pointer_recoveries+=1
-        if not self.demo and self.pointer_worker and self.router.drag is not None:
+        if not self.demo and self.pointer_worker and self.router.holding_button:
             self.pointer_worker.renew_drag()
         if not self.demo:
             if self.router.paused: self.diagnostics.block(paused=True)

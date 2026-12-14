@@ -22,6 +22,12 @@ class HandsFree:
     def reset(self):
         self.single.reset()
         self.drag = None
+        self.fist_down=False
+        self.fist_origin=None
+        self.fist_pair=None
+        self.fist_armed=False
+        self.fist_since=None
+        self.consumed_fist=None
         self.signature = None
         self.point_flicker_since = None
         self.last_point_pose = None
@@ -43,6 +49,88 @@ class HandsFree:
         self.tab_release_since = None
         self.status = 'Show your hand to begin'
         self.progress = 0
+
+    @property
+    def holding_button(self):
+        return self.fist_down or self.drag is not None
+
+    def update_fist(self, poses, now):
+        """Route only the pointing hand to movement. The other owns button state."""
+        poses=[p for p in poses if p is not None]
+        def closed(p):
+            return p.kind=='fist' or p.folded
+        def pointing(p):
+            return p.kind=='point' and not p.folded and p.fingertip is not None
+        if self.consumed_fist and any(p.hand==self.consumed_fist and closed(p) for p in poses):
+            if len(poses)==1:
+                self.status='Open the click hand to continue'
+                return []
+        else:
+            self.consumed_fist=None
+        candidates=[p for p in poses if pointing(p)]
+        if len(candidates)>1 and self.last_point_pose:
+            candidates=[p for p in candidates if p.hand==self.last_point_pose.hand]
+        zoom=len(poses)==2 and all(p.kind in ('point','adjust') and p.ratio<.32 and not p.folded for p in poses)
+        point=candidates[0] if len(candidates)==1 and not zoom else None
+        other=next((p for p in poses if p is not point),None)
+        pair=None
+        if (not self.paused and point and other and len(poses)==2
+                and {point.hand,other.hand}=={'Left','Right'}):
+            pair=(point.hand,other.hand)
+        interrupted=self.last is not None and not 0<=now-self.last<=.20
+        if pair is None or pair!=self.fist_pair or interrupted:
+            held=self.fist_down
+            previous=self.fist_pair
+            self.fist_down=self.fist_armed=False
+            self.fist_since=None
+            self.fist_pair=pair
+            if held:
+                self.consumed_fist=previous[1]
+                self.single.freeze_cursor()
+                self.status='Released · hand tracking changed'
+                return [Action('drag_up')]
+        if not point or self.paused or (len(poses)>1 and not pair):
+            # Preserve zoom and other two-hand commands. A single pinch
+            # must never fall back to the legacy click engine in this mode.
+            return self.update([replace(p,ratio=1.) if len(poses)==1 and
+                                (p.kind=='point' or p.point_hint) else p for p in poses],now)
+        actions=self.update([replace(point,ratio=1.,index_extension=None)],now)
+        moves=[a for a in actions if a.name=='move']
+        if not pair:
+            if moves: self.status='Point to move · open the other hand to enable clicks'
+            return actions
+        if self.fist_down:
+            if not closed(other):
+                self.fist_down=False
+                self.fist_since=None
+                self.fist_armed=other.kind in ('palm','four','three','peace')
+                self.status='Released'
+                if self.fist_origin is not None:
+                    self.single.remember_cursor(self.fist_origin)
+                    self.single.freeze_cursor()
+                return [Action('drag_up',self.single.cursor)]
+            if self.fist_origin is not None:
+                if not moves or math.dist(moves[-1].value,self.fist_origin)<.004:
+                    self.status='Button held · open the fist to release'
+                    return []
+                self.fist_origin=None
+            self.status='Button held · move your pointing finger to drag'
+            return [Action('drag_move',a.value) for a in moves]
+        if other.kind in ('palm','four','three','peace'):
+            self.fist_armed=True
+        if not closed(other) or not self.fist_armed or not moves:
+            self.fist_since=None
+            self.status='Close the other hand to click' if self.fist_armed else 'Open the other hand first'
+            return actions
+        if self.fist_since is None:
+            self.fist_since=now
+        if now-self.fist_since<.045:
+            return actions
+        self.fist_origin=self.single.cursor
+        self.fist_down=True
+        self.fist_armed=False
+        self.status='Button held · open the fist to release'
+        return [Action('drag_down',self.single.cursor)]
 
     def update(self, poses, now):
         poses = [p for p in poses if p is not None]

@@ -55,6 +55,7 @@ class Pose:
     index_open: bool = False
     middle_presented: bool = False
     thumb_across: float | None = None
+    folded: bool = False
 
 
 def map_motion(pose, anchor, sx, sy):
@@ -150,7 +151,8 @@ def analyze(points, width=640, height=480, hand=""):
     return Pose(kind, ratio, tuple(points[5][:2]), palm, hand,
                 fingertip=tuple(points[8][:2]), index_extension=distance(5, 8) / palm_len,
                 point_hint=point_hint, middle_ratio=distance(4,12)/palm_len,
-                index_open=index_straight, middle_presented=presented, thumb_across=across)
+                index_open=index_straight, middle_presented=presented, thumb_across=across,
+                folded=index == middle == ring == pinky == "in" and kind!="thumb_up")
 
 
 def pointer_contact(poses, middle):
